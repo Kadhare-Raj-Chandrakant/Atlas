@@ -11,6 +11,10 @@ import { planConversationGuide, type GuidePlan } from './conversation-guide'
 export interface AIConversationInput {
   history: { role: 'user' | 'assistant'; content: string }[]
   question: string
+  /** Plain text of what the user just wrote on today's journal page. */
+  journalContext?: string
+  /** Optional explicit prompt mode (e.g. 'conversation' when auto-reacting to today's journal). */
+  forceMode?: PromptMode
   onToken: (token: string) => void
 }
 
@@ -116,10 +120,11 @@ export async function runAIConversation(
   }
 
   const route = routeQuery(input.question)
+  const effectiveMode = input.forceMode ?? route.mode
   const model = useAIStore.getState().model
 
   // Offline / no-model fallback for pure conversation turns.
-  if (route.mode === 'conversation' && !model) {
+  if (effectiveMode === 'conversation' && !model) {
     const plan = await planConversationGuide({
       message: input.question,
       route,
@@ -135,27 +140,33 @@ export async function runAIConversation(
   let citations: Citation[] = []
   let context = ''
   let promptMode: PromptMode = 'memory'
+  const todayBlock = input.journalContext?.trim()
+    ? `What the user just wrote in today\u2019s journal:\n${input.journalContext.trim().slice(0, 3500)}`
+    : ''
 
-  if (route.mode === 'conversation') {
+  if (effectiveMode === 'conversation') {
     // Real back-and-forth through the local LLM; passively inject compact Entity Cards (max 3)
     // only when known SQLite entity names appear in the user message.
     promptMode = 'conversation'
+    const parts: string[] = []
+    if (todayBlock) parts.push(todayBlock)
     try {
-      const cards = await getMatchingEntityCards(input.question, 3)
+      const cardQuery = todayBlock ? `${input.question}\n${input.journalContext ?? ''}` : input.question
+      const cards = await getMatchingEntityCards(cardQuery, 3)
       if (cards.length > 0) {
-        context = cards.map(formatEntityCard).join('\n\n')
+        parts.push(cards.map(formatEntityCard).join('\n\n'))
         citations = cards.map((c) => ({ date: c.lastDate, preview: c.firstSnippet.slice(0, 100) }))
       }
     } catch {
       // Non-fatal: keep conversation working even if DB lookup fails.
-      context = ''
     }
-  } else if (route.mode === 'knowledge') {
+    context = parts.join('\n\n')
+  } else if (effectiveMode === 'knowledge') {
     // Pure knowledge: never query the journal.
     promptMode = 'knowledge'
   } else {
     // Memory or hybrid: reuse the existing retrieval layer.
-    promptMode = route.mode === 'hybrid' ? 'hybrid' : 'memory'
+    promptMode = effectiveMode === 'hybrid' ? 'hybrid' : 'memory'
     const memory = await retrieveMemory({
       intent: route.intent,
       reflectionKeyword: route.reflectionKeyword,
@@ -163,7 +174,7 @@ export async function runAIConversation(
       rawQuery: input.question,
     })
     citations = memory.citations
-    context = memory.context
+    context = [todayBlock, memory.context].filter(Boolean).join('\n\n')
   }
 
   const plan =

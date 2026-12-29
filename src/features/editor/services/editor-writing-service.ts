@@ -22,6 +22,64 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
  */
 
 const livingInkKey = new PluginKey('livingInk')
+const convoLockKey = new PluginKey('convoLock')
+
+let conversationLocked = false
+let editableFrom: number | null = null
+
+export function setConversationLocked(locked: boolean): void {
+  conversationLocked = locked
+  if (!locked) {
+    editableFrom = null
+  }
+}
+
+export function setConversationEditableFrom(editor: EditorInstance): void {
+  const doc = editor.state.doc
+  const lastSize = doc.lastChild?.nodeSize ?? 2
+  editableFrom = Math.max(1, doc.content.size - lastSize + 1)
+}
+
+export function getConversationEditableFrom(): number | null {
+  return editableFrom
+}
+
+export function runProgrammaticEdit<T>(fn: () => T): T {
+  const prev = inserting
+  inserting = true
+  try {
+    return fn()
+  } finally {
+    inserting = prev
+  }
+}
+
+const convoLockPlugin = new Plugin({
+  key: convoLockKey,
+  filterTransaction(tr) {
+    if (!conversationLocked || inserting || !tr.docChanged) return true
+    if (tr.getMeta(livingInkKey)) return true
+    // If no editable boundary is set (e.g. while Atlas is replying), block all user edits.
+    if (editableFrom === null) return false
+    const boundary = editableFrom
+    for (const step of tr.steps) {
+      const from = (step as { from?: number }).from
+      if (typeof from !== 'number' || from < boundary) {
+        return false
+      }
+    }
+    return true
+  },
+  state: {
+    init: () => null,
+    apply(tr) {
+      if (conversationLocked && editableFrom !== null && tr.docChanged && !inserting) {
+        editableFrom = tr.mapping.map(editableFrom, -1)
+      }
+      return null
+    },
+  },
+})
 
 const livingInkPlugin = new Plugin({
   key: livingInkKey,
@@ -47,11 +105,11 @@ const livingInkPlugin = new Plugin({
   },
 })
 
-/** Register on the editor so revealed sentences can be decorated. */
+/** Register on the editor so revealed sentences can be decorated and committed turns stay read-only. */
 export const LivingInk = Extension.create({
   name: 'livingInk',
   addProseMirrorPlugins() {
-    return [livingInkPlugin]
+    return [livingInkPlugin, convoLockPlugin]
   },
 })
 
@@ -196,6 +254,8 @@ export function appendChunk(editor: EditorInstance, text: string): void {
  */
 export function prepareInlineResponse(editor: EditorInstance): void {
   inserting = true
+  // Lock all user edits while Atlas streams its reply; syncConversationToEditor unlocks the next input line.
+  if (conversationLocked) editableFrom = null
   const end = editor.state.doc.content.size
   editor
     .chain()

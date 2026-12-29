@@ -8,6 +8,9 @@ import {
   stopWriting as stopWritingService,
   finishWriting,
   prepareInlineResponse,
+  runProgrammaticEdit,
+  setConversationLocked,
+  setConversationEditableFrom,
 } from '../services/editor-writing-service'
 
 export interface CoWriterMessage {
@@ -55,7 +58,10 @@ function escapeHtml(s: string): string {
  * empty paragraph is the user's live writing space — the single surface where
  * they write and Atlas replies, with no separate chat input.
  */
-function renderTurns(messages: CoWriterMessage[]): string {
+function renderTurns(messages: CoWriterMessage[], journalPreview: string): string {
+  const header = journalPreview.trim()
+    ? `<p class="convo-turn-label convo-you">Today\u2019s journal</p><p>${escapeHtml(journalPreview.trim()).replace(/\n/g, '<br>')}</p>`
+    : ''
   const parts = messages
     .filter((m) => m.content.trim().length > 0)
     .map((m) => {
@@ -65,13 +71,21 @@ function renderTurns(messages: CoWriterMessage[]): string {
       const body = escapeHtml(m.content).replace(/\n/g, '<br>')
       return `<p class="${labelCls}">${label}</p><p>${body}</p>`
     })
-  return parts.join('')
+  return header + parts.join('')
 }
 
-function syncConversationToEditor(editor: EditorInstance, messages: CoWriterMessage[]): void {
-  const html = renderTurns(messages) + '<p class="convo-input"></p>'
-  editor.commands.setContent(html, false)
-  editor.commands.focus('end')
+function syncConversationToEditor(
+  editor: EditorInstance,
+  messages: CoWriterMessage[],
+  journalPreview: string,
+): void {
+  const html = renderTurns(messages, journalPreview) + '<p class="convo-input"></p>'
+  setConversationLocked(true)
+  runProgrammaticEdit(() => {
+    editor.commands.setContent(html, false)
+    editor.commands.focus('end')
+  })
+  setConversationEditableFrom(editor)
 }
 
 export type EditorMode = 'editor' | 'conversation'
@@ -79,6 +93,8 @@ export type EditorMode = 'editor' | 'conversation'
 interface CoWriterState {
   mode: EditorMode
   messages: CoWriterMessage[]
+  journalContext: string
+  journalPreview: string
   isProcessing: boolean
   isWriting: boolean
   awaitingConfirm: boolean
@@ -87,8 +103,11 @@ interface CoWriterState {
   editor: EditorInstance | null
   enterConversation: () => void
   exitConversation: () => void
+  setJournalContext: (contextText: string, previewText: string) => void
+  clearJournalContext: () => void
   setEditor: (editor: EditorInstance | null) => void
   syncConversationSurface: () => void
+  respondToJournal: () => Promise<void>
   sendMessage: (text: string) => Promise<void>
   startWriting: () => Promise<void>
   stopWriting: () => void
@@ -109,6 +128,8 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
   return {
     mode: 'editor',
     messages: [],
+    journalContext: '',
+    journalPreview: '',
     isProcessing: false,
     isWriting: false,
     awaitingConfirm: false,
@@ -116,14 +137,107 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
     hasOfferedWrite: false,
     editor: null,
 
-    enterConversation: () => set({ mode: 'conversation' }),
-    exitConversation: () => set({ mode: 'editor' }),
+    enterConversation: () => {
+      setConversationLocked(true)
+      set({ mode: 'conversation' })
+    },
+    exitConversation: () => {
+      setConversationLocked(false)
+      set({ mode: 'editor' })
+    },
+
+    setJournalContext: (contextText, previewText) =>
+      set({ journalContext: contextText, journalPreview: previewText }),
+
+    clearJournalContext: () => set({ journalContext: '', journalPreview: '' }),
 
     setEditor: (editor) => set({ editor }),
 
     syncConversationSurface: () => {
       const editor = get().editor
-      if (editor) syncConversationToEditor(editor, get().messages)
+      if (editor) syncConversationToEditor(editor, get().messages, get().journalPreview)
+    },
+
+    respondToJournal: async () => {
+      const journalContext = get().journalContext.trim()
+      if (!journalContext || get().messages.length > 0 || get().isProcessing || get().isWriting) {
+        return
+      }
+
+      const editor = get().editor
+      const inline = !!editor && get().mode === 'conversation'
+
+      if (!aiAvailable() || !useAIStore.getState().model) {
+        await useAIStore.getState().refresh()
+      }
+      if (!aiAvailable() || !useAIStore.getState().model) {
+        appendAssistant(NO_AI_MESSAGE)
+        if (inline && editor) syncConversationToEditor(editor, get().messages, get().journalPreview)
+        return
+      }
+
+      set({ isProcessing: true })
+      const assistantId = nextId()
+      appendMessage({ id: assistantId, role: 'assistant', content: '', isStreaming: true })
+
+      if (inline && editor) {
+        syncConversationToEditor(editor, get().messages, get().journalPreview)
+        set({ isWriting: true })
+        beginWriting(editor, () => get().stopWriting(), {
+          interruptOnSelection: false,
+          appendAtEnd: true,
+        })
+        prepareInlineResponse(editor)
+        pendingAssistantId = assistantId
+        pendingAssistant = ''
+      }
+
+      try {
+        const result = await runAIConversation({
+          history: [],
+          question: 'Respond warmly and naturally to what I just wrote above.',
+          journalContext,
+          forceMode: 'conversation',
+          onToken: (token) => {
+            if (inline && editor) {
+              if (pendingAssistantId !== assistantId) return
+              pendingAssistant += token
+              appendChunk(editor, token)
+            } else {
+              updateMessage(assistantId, (m) => ({ ...m, content: m.content + token }))
+            }
+          },
+        })
+        if (inline && pendingAssistantId !== assistantId) return
+        if (inline && editor) {
+          finishWriting()
+          set({ isWriting: false })
+        }
+        const finalContent = result?.content ?? pendingAssistant
+        updateMessage(assistantId, (m) => ({ ...m, content: finalContent, isStreaming: false }))
+      } catch (err) {
+        if (inline && pendingAssistantId !== assistantId) return
+        console.error('Conversation Mode auto-reply error:', err)
+        const detail = err instanceof Error ? err.message : String(err)
+        if (inline && editor) {
+          finishWriting()
+          set({ isWriting: false })
+        }
+        updateMessage(assistantId, (m) => ({
+          ...m,
+          content: `Sorry, something went wrong (${detail}). Please try again.`,
+          isStreaming: false,
+        }))
+      } finally {
+        if (inline && editor && pendingAssistantId === assistantId) {
+          syncConversationToEditor(editor, get().messages, get().journalPreview)
+        }
+        set({ isProcessing: false })
+        if (pendingAssistantId === assistantId) {
+          pendingAssistantId = null
+          pendingAssistant = ''
+        }
+      }
     },
 
     sendMessage: async (text: string) => {
@@ -167,7 +281,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           ? 'Ollama is running, but no model is selected yet. Open Settings and pick a model.'
           : NO_AI_MESSAGE
         appendAssistant(msg)
-        if (inline && editor) syncConversationToEditor(editor, get().messages)
+        if (inline && editor) syncConversationToEditor(editor, get().messages, get().journalPreview)
         return
       }
 
@@ -178,7 +292,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       if (inline) {
         // Re-render the committed turns (now including the line just sent) so the
         // page reads like a notebook, then open a fresh space for Atlas underneath.
-        syncConversationToEditor(editor, get().messages)
+        syncConversationToEditor(editor, get().messages, get().journalPreview)
         set({ isWriting: true })
         beginWriting(editor, () => get().stopWriting(), {
           interruptOnSelection: false,
@@ -194,6 +308,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
         result = await runAIConversation({
           history,
           question: trimmed,
+          journalContext: get().journalContext || undefined,
           onToken: (token) => {
             if (inline && editor) {
               if (pendingAssistantId !== assistantId) return
@@ -228,7 +343,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           isStreaming: false,
         }))
         if (inline && editor) {
-          syncConversationToEditor(editor, get().messages)
+          syncConversationToEditor(editor, get().messages, get().journalPreview)
         }
         set({ isProcessing: false })
         pendingAssistantId = null
@@ -251,7 +366,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
 
       if (inline && editor) {
         // Normalize the document so the labels and spacing read cleanly.
-        syncConversationToEditor(editor, get().messages)
+        syncConversationToEditor(editor, get().messages, get().journalPreview)
         pendingAssistantId = null
       }
     },
@@ -267,6 +382,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       // When writing into the journal, return to the editor surface so the
       // streaming text is visible to the user. Conversation history is kept.
       if (get().mode === 'conversation') {
+        setConversationLocked(false)
         set({ mode: 'editor' })
       }
       if (!aiAvailable()) {
@@ -337,7 +453,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
         }
         set({ isWriting: false, isProcessing: false })
         const editor = get().editor
-        if (editor) setTimeout(() => syncConversationToEditor(editor, get().messages), 0)
+        if (editor) setTimeout(() => syncConversationToEditor(editor, get().messages, get().journalPreview), 0)
         return
       }
 

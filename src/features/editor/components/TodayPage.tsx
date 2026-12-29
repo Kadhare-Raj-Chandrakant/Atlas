@@ -1,5 +1,19 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import type { Entry } from '@/core/memory'
+
+function htmlToReadableText(html: string): string {
+  if (!html || typeof document === 'undefined') return ''
+  const withBreaks = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<hr\s*\/?>/gi, '\n\n')
+  const div = document.createElement('div')
+  div.innerHTML = withBreaks
+  return (div.textContent ?? '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
 import {
   saveEntry,
   loadEntryByDate,
@@ -11,6 +25,7 @@ import { DateNavigation } from './DateNavigation'
 import { ConversationEmptyState } from './ConversationMode'
 import { ConversationToggle } from './ConversationToggle'
 import { useCoWriterStore } from '../store'
+import { getConversationEditableFrom } from '../services/editor-writing-service'
 import { Icon } from '@/shared/ui'
 
 function createEntryForDate(dateStr: string): Entry {
@@ -55,10 +70,15 @@ export function TodayPage({ initialDate }: TodayPageProps) {
   const isWriting = useCoWriterStore((s) => s.isWriting)
   const isProcessing = useCoWriterStore((s) => s.isProcessing)
   const messages = useCoWriterStore((s) => s.messages)
+  const journalPreview = useCoWriterStore((s) => s.journalPreview)
   const editor = useCoWriterStore((s) => s.editor)
+  const setJournalContext = useCoWriterStore((s) => s.setJournalContext)
+  const clearJournalContext = useCoWriterStore((s) => s.clearJournalContext)
   const syncConversationSurface = useCoWriterStore((s) => s.syncConversationSurface)
+  const respondToJournal = useCoWriterStore((s) => s.respondToJournal)
   const sendMessage = useCoWriterStore((s) => s.sendMessage)
   const prevModeRef = useRef(mode)
+  const savedDraftHtmlRef = useRef('')
 
   const { markDirty, saveNow, isSaving, lastSaved } = useAutosave({
     onSave: useCallback(
@@ -83,6 +103,8 @@ export function TodayPage({ initialDate }: TodayPageProps) {
   useEffect(() => {
     setLoading(true)
     setError(null)
+    savedDraftHtmlRef.current = ''
+    clearJournalContext()
     loadEntryByDate(currentDate)
       .then((existing) => {
         if (existing && existing.content && existing.content.trim() !== '') {
@@ -107,7 +129,7 @@ export function TodayPage({ initialDate }: TodayPageProps) {
         setEntry(createEntryForDate(currentDate))
       })
       .finally(() => setLoading(false))
-  }, [currentDate])
+  }, [currentDate, clearJournalContext])
 
   const navigateToDate = useCallback(
     async (newDate: string) => {
@@ -146,20 +168,44 @@ export function TodayPage({ initialDate }: TodayPageProps) {
       // journal entry — never let that streamed transcript autosave over the day's
       // notes. The conversation is transient; the journal entry stays intact.
       if (useCoWriterStore.getState().mode === 'conversation') return
+      savedDraftHtmlRef.current = html
       markDirty(html)
     },
     [markDirty],
   )
 
   // Release 22 — Shared Notebook: the editor itself is the conversation surface.
-  // When entering conversation mode, render the existing turns into the live
-  // document; leaving it lets the editor restore the journal (handled in Editor).
+  // When entering conversation mode, snapshot the live journal text so the user
+  // keeps seeing what they wrote AND Atlas can read it; leaving restores the draft.
   useEffect(() => {
     if (editor && mode === 'conversation' && prevModeRef.current !== 'conversation') {
+      const liveHtml = editor.getHTML()
+      const liveText = editor.getText({ blockSeparator: '\n' }).trim()
+      const earlierText = initialDayContentRef.current
+        ? htmlToReadableText(initialDayContentRef.current)
+        : ''
+      if (liveText) savedDraftHtmlRef.current = liveHtml
+
+      // Avoid duplicating identical text when the user already saved/pasted it earlier today.
+      const normEarlier = earlierText.replace(/\s+/g, ' ')
+      const normLive = liveText.replace(/\s+/g, ' ')
+      const combinedText =
+        earlierText && liveText
+          ? normEarlier.includes(normLive)
+            ? earlierText
+            : normLive.includes(normEarlier)
+              ? liveText
+              : `${earlierText}\n\n${liveText}`
+          : earlierText || liveText
+
+      setJournalContext(combinedText, combinedText)
       syncConversationSurface()
+      if (combinedText && useCoWriterStore.getState().messages.length === 0) {
+        void respondToJournal()
+      }
     }
     prevModeRef.current = mode
-  }, [mode, editor, syncConversationSurface])
+  }, [mode, editor, setJournalContext, syncConversationSurface, respondToJournal])
 
   // Commit the current paragraph as a turn when the user presses Enter (without
   // Shift) inside the editor while talking with Atlas. Shift+Enter stays a newline.
@@ -172,6 +218,8 @@ export function TodayPage({ initialDate }: TodayPageProps) {
       if (useCoWriterStore.getState().isWriting || useCoWriterStore.getState().isProcessing) return
       const ed = useCoWriterStore.getState().editor
       if (!ed) return
+      const boundary = getConversationEditableFrom()
+      if (boundary !== null && ed.state.selection.$from.pos < boundary) return
       const text = ed.state.selection.$from.parent.textContent.trim()
       if (!text) return
       e.preventDefault()
@@ -230,7 +278,7 @@ export function TodayPage({ initialDate }: TodayPageProps) {
             the footer can never be overlapped by the journal. One document, no
             separate chat panel. */}
         <div className="h-full overflow-y-auto pr-1">
-          <Editor content={entry!.content} onUpdate={handleEditorUpdate} />
+          <Editor content={savedDraftHtmlRef.current || entry!.content} onUpdate={handleEditorUpdate} />
 
           {mode !== 'conversation' && previousNotesHtml && (
             <div className="mt-10 border-t border-neutral-800/80 pt-6">
@@ -246,7 +294,7 @@ export function TodayPage({ initialDate }: TodayPageProps) {
           )}
         </div>
 
-        {mode === 'conversation' && messages.length === 0 && !isWriting && !isProcessing && (
+        {mode === 'conversation' && messages.length === 0 && !journalPreview.trim() && !isWriting && !isProcessing && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <ConversationEmptyState />
           </div>
