@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Editor as EditorInstance } from '@tiptap/core'
 import { runAIConversation, generateJournalEntry, type AIConversationResult } from '@/features/assistant'
-import { aiAvailable } from '@/features/ai/hooks/useAIStore'
+import { aiAvailable, useAIStore } from '@/features/ai/hooks/useAIStore'
 import {
   beginWriting,
   appendChunk,
@@ -34,7 +34,7 @@ function nextId(): string {
 function isReadyToWrite(messages: CoWriterMessage[]): boolean {
   const userMsgs = messages.filter((m) => m.role === 'user')
   const totalChars = userMsgs.reduce((n, m) => n + m.content.trim().length, 0)
-  return userMsgs.length >= 2 && totalChars >= 80
+  return userMsgs.length >= 6 && totalChars >= 400
 }
 
 // Release 22 — Shared Notebook: while Atlas is replying inline, the partial
@@ -83,6 +83,7 @@ interface CoWriterState {
   isWriting: boolean
   awaitingConfirm: boolean
   hasWritten: boolean
+  hasOfferedWrite: boolean
   editor: EditorInstance | null
   enterConversation: () => void
   exitConversation: () => void
@@ -112,6 +113,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
     isWriting: false,
     awaitingConfirm: false,
     hasWritten: false,
+    hasOfferedWrite: false,
     editor: null,
 
     enterConversation: () => set({ mode: 'conversation' }),
@@ -128,21 +130,44 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       const trimmed = text.trim()
       if (!trimmed || get().isProcessing || get().isWriting) return
 
+      const history = get()
+        .messages.filter((m) => m.role === 'user' || m.role === 'assistant')
+        .slice(-12)
+        .map((m) => ({ role: m.role, content: m.content }))
+
       appendMessage({ id: nextId(), role: 'user', content: trimmed })
 
-      // Confirmation gate: if Atlas offered to write, honor a yes/no here.
+      const editor = get().editor
+      const inline = !!editor && get().mode === 'conversation'
+
+      // Confirmation gate: if Atlas offered to write and the user confirms, write now.
+      // Otherwise clear the flag and let the conversation continue naturally via the AI.
       if (get().awaitingConfirm) {
         if (AFFIRMATIVE.test(trimmed)) {
           await get().startWriting()
           return
         }
         set({ awaitingConfirm: false })
-        appendAssistant('No problem \u2014 tell me more, and I\u2019ll write when you\u2019re ready.')
-        return
       }
 
-      if (!aiAvailable()) {
-        appendAssistant(NO_AI_MESSAGE)
+      if (!aiAvailable() || !useAIStore.getState().model) {
+        // Re-check live in case Ollama started after launch or state was reset by HMR.
+        await useAIStore.getState().refresh()
+      }
+
+      if (!aiAvailable() || !useAIStore.getState().model) {
+        const aiState = useAIStore.getState()
+        console.warn('Conversation Mode AI unavailable:', {
+          providerId: aiState.providerId,
+          available: aiState.available,
+          model: aiState.model,
+          modelsCount: aiState.models.length,
+        })
+        const msg = aiState.available && !aiState.model
+          ? 'Ollama is running, but no model is selected yet. Open Settings and pick a model.'
+          : NO_AI_MESSAGE
+        appendAssistant(msg)
+        if (inline && editor) syncConversationToEditor(editor, get().messages)
         return
       }
 
@@ -150,20 +175,15 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       const assistantId = nextId()
       appendMessage({ id: assistantId, role: 'assistant', content: '', isStreaming: true })
 
-      const history = get()
-        .messages.filter((m) => m.role === 'user' || m.role === 'assistant')
-        .slice(-12)
-        .map((m) => ({ role: m.role, content: m.content }))
-
-      const editor = get().editor
-      const inline = !!editor && get().mode === 'conversation'
-
       if (inline) {
         // Re-render the committed turns (now including the line just sent) so the
         // page reads like a notebook, then open a fresh space for Atlas underneath.
         syncConversationToEditor(editor, get().messages)
         set({ isWriting: true })
-        beginWriting(editor, () => get().stopWriting())
+        beginWriting(editor, () => get().stopWriting(), {
+          interruptOnSelection: false,
+          appendAtEnd: true,
+        })
         prepareInlineResponse(editor)
         pendingAssistantId = assistantId
         pendingAssistant = ''
@@ -176,6 +196,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           question: trimmed,
           onToken: (token) => {
             if (inline && editor) {
+              if (pendingAssistantId !== assistantId) return
               pendingAssistant += token
               appendChunk(editor, token)
             } else {
@@ -183,39 +204,48 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
             }
           },
         })
+        if (inline && pendingAssistantId !== assistantId) {
+          // User interrupted mid-stream; keep the partial turn captured in stopWriting.
+          return
+        }
         if (inline && editor) {
           finishWriting()
           set({ isWriting: false })
         }
         const finalContent = result?.content ?? pendingAssistant
         updateMessage(assistantId, (m) => ({ ...m, content: finalContent, isStreaming: false }))
-      } catch {
+      } catch (err) {
+        if (inline && pendingAssistantId !== assistantId) return
+        console.error('Conversation Mode error:', err)
+        const detail = err instanceof Error ? err.message : String(err)
         if (inline && editor) {
           finishWriting()
           set({ isWriting: false })
         }
         updateMessage(assistantId, (m) => ({
           ...m,
-          content: 'Sorry, something went wrong. Please try again.',
+          content: `Sorry, something went wrong (${detail}). Please try again.`,
           isStreaming: false,
         }))
+        if (inline && editor) {
+          syncConversationToEditor(editor, get().messages)
+        }
         set({ isProcessing: false })
         pendingAssistantId = null
+        pendingAssistant = ''
         return
       }
 
       set({ isProcessing: false })
 
-      // The Conversation Guide may nudge toward writing even before full readiness.
-      const guidedToWrite = result?.plan?.transitionToWriting ?? false
-
-      // Offer to write once Atlas has enough context, or when the guide suggests it.
+      // Offer to write once after substantial back-and-forth — never nag repeatedly.
       if (
         !get().hasWritten &&
         !get().awaitingConfirm &&
-        (isReadyToWrite(get().messages) || guidedToWrite)
+        !get().hasOfferedWrite &&
+        isReadyToWrite(get().messages)
       ) {
-        set({ awaitingConfirm: true })
+        set({ awaitingConfirm: true, hasOfferedWrite: true })
         appendAssistant(WRITE_OFFER)
       }
 
@@ -299,8 +329,12 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       pendingAssistant = ''
 
       if (wasInline && pid) {
-        // Keep whatever Atlas had streamed as the turn, then re-render the page.
-        updateMessage(pid, (m) => ({ ...m, content: ptext, isStreaming: false }))
+        // Keep whatever Atlas had streamed as the turn (or drop empty placeholder), then re-render.
+        if (ptext.trim()) {
+          updateMessage(pid, (m) => ({ ...m, content: ptext, isStreaming: false }))
+        } else {
+          set((state) => ({ messages: state.messages.filter((m) => m.id !== pid) }))
+        }
         set({ isWriting: false, isProcessing: false })
         const editor = get().editor
         if (editor) setTimeout(() => syncConversationToEditor(editor, get().messages), 0)

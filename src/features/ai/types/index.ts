@@ -16,6 +16,11 @@ export interface AIProviderInfo {
 
 export type AIStatus = 'idle' | 'checking' | 'connected' | 'unavailable'
 
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
 export interface AIProvider {
   readonly id: ProviderId
   readonly name: string
@@ -29,6 +34,12 @@ export interface AIProvider {
   generate(prompt: string, model?: string): Promise<string>
   streamGenerate(
     prompt: string,
+    model: string | undefined,
+    onToken: (token: string) => void,
+  ): Promise<string>
+  chat?(messages: ChatMessage[], model?: string): Promise<string>
+  streamChat?(
+    messages: ChatMessage[],
     model: string | undefined,
     onToken: (token: string) => void,
   ): Promise<string>

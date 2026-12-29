@@ -187,6 +187,7 @@ async function handleHybridRuleBased(params: {
   intent: ReturnType<typeof routeQuery>['intent']
   reflectionKeyword?: string
   queryType?: ReturnType<typeof routeQuery>['queryType']
+  rawQuery?: string
 }): Promise<ResponseOutput> {
   const note = getHybridUnavailableNote()
   try {
@@ -229,7 +230,7 @@ export async function processQuery(text: string): Promise<{ userMessage: Message
     }
 
     if (route.mode === 'hybrid') {
-      response = await handleHybridRuleBased({ intent, reflectionKeyword, queryType })
+      response = await handleHybridRuleBased({ intent, reflectionKeyword, queryType, rawQuery: text })
       return { userMessage, assistantMessage: createAssistantMessage(response) }
     }
 
@@ -269,9 +270,23 @@ export async function processQuery(text: string): Promise<{ userMessage: Message
         break
 
       case 'Unknown':
-      default:
-        response = { text: getResponse('Unknown'), citations: [] }
+      default: {
+        const memory = await retrieveMemory({ intent, reflectionKeyword, queryType, rawQuery: text })
+        if (memory.entries.length > 0) {
+          const summaries = memory.entries
+            .slice(0, 8)
+            .map((e) => `\u2022 ${shortDate(e.date)} \u2014 ${e.content.slice(0, 140)}`)
+          const extra =
+            memory.entries.length > 8 ? `\n\n...and ${memory.entries.length - 8} more.` : ''
+          response = {
+            text: `Here\u2019s what I found in your journal:\n\n${summaries.join('\n')}${extra}`,
+            citations: memory.citations,
+          }
+        } else {
+          response = { text: getResponse('Unknown'), citations: [] }
+        }
         break
+      }
     }
   } catch {
     response = {

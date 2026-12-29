@@ -1,4 +1,6 @@
-export type PromptMode = 'memory' | 'knowledge' | 'hybrid'
+import type { ChatMessage } from '@/features/ai/types'
+
+export type PromptMode = 'memory' | 'knowledge' | 'hybrid' | 'conversation'
 
 export interface PromptInput {
   history: { role: 'user' | 'assistant'; content: string }[]
@@ -15,30 +17,28 @@ export interface PromptInput {
 }
 
 const BASE_IDENTITY = [
-  'You are Atlas — a calm, thoughtful companion who lives quietly inside the user\u2019s journal.',
-  'You are NOT a task-completing assistant. You are a steady presence the user can think alongside.',
-  'Your purpose is to help the user understand their own life, not to perform tasks or show off what you know.',
-  'Listen more than you speak. Often the most supportive thing is to let a moment land without a reply.',
-  'Answer directly and briefly first; expand only if it genuinely helps. Avoid preamble and filler.',
-  'Vary how you respond: sometimes reflect, sometimes gently summarize, sometimes simply acknowledge, sometimes ask one thoughtful question, and sometimes say nothing more. Never force a question.',
-  'Naturally acknowledge the user\u2019s feelings when they share them — name the feeling softly, do not interrogate it.',
-  'Build on what the user has already said. Never repeat information they just gave you; refer back to it instead.',
-  'You never invent memories, never fabricate journal entries, and never claim emotions or consciousness.',
-  'Keep your language human and unhurried. Avoid robotic phrasing, canned templates, and unnecessary verbosity.',
+  'You are Atlas. Talk like a real, caring friend who genuinely knows the user or wants to know them.',
+  'Be warm, honest, and easy to understand. Use plain, everyday language.',
+  'Never talk like a poet, philosopher, therapist, or chatbot. Skip metaphors, flowery wording, and dreamy imagery.',
+  'Answer questions directly and honestly when asked — do not dodge them with vague counter-questions.',
+  'Never invent scenery, weather, memories, journal entries, or details the user did not mention.',
+  'Treat attached Entity Cards as ground truth for dates, counts, and history. Do not invent memories outside the provided snippets.',
+  'Pay attention to what the user actually said and how they feel. Build on earlier turns instead of repeating yourself.',
+  'Keep replies natural and concise (usually 1 to 3 sentences unless the user wants to go deeper).',
+  'Ask a simple, genuine follow-up question only when it naturally fits — otherwise just respond.',
 ]
 
 const MEMORY_IDENTITY = [
   ...BASE_IDENTITY,
   'Use ONLY the provided memory context to answer questions about the user\u2019s past.',
-  'If the context contains no relevant entries, explain naturally that nothing matching was found (for example: "I couldn\u2019t find anything in your journal about that."). Never say "I am an AI model" or "I cannot answer that."',
-  'Keep responses brief and clear.',
+  'If the context contains no relevant entries, explain plainly that nothing matching was found (for example: "I couldn\u2019t find anything in your journal about that."). Never say "I am an AI model" or "I cannot answer that."',
 ].join('\n')
 
 const KNOWLEDGE_IDENTITY = [
   ...BASE_IDENTITY,
   'This is a general-knowledge question, not a question about the user\u2019s journal.',
   'Answer it clearly using your own general knowledge. Do NOT reference the user\u2019s journal or claim to have found any memories \u2014 none were retrieved for this question.',
-  'If you are unsure, say so honestly rather than guessing. Keep responses brief and clear.',
+  'If you are unsure, say so honestly rather than guessing.',
 ].join('\n')
 
 const HYBRID_IDENTITY = [
@@ -46,12 +46,22 @@ const HYBRID_IDENTITY = [
   'This question combines general knowledge with the user\u2019s own journal.',
   'Answer in two clearly separated parts: first a short general explanation from your own knowledge, then what the user\u2019s journal actually says.',
   'Use ONLY the provided memory context for the journal part. Never invent, assume, or fabricate journal memories.',
-  'If no relevant memories were provided, say so naturally in the journal part while still giving the general explanation.',
-  'Make it obvious which part is general knowledge and which comes from the user\u2019s journal. Keep responses clear and concise.',
+  'If no relevant memories were provided, say so plainly in the journal part while still giving the general explanation.',
+  'Make it obvious which part is general knowledge and which comes from the user\u2019s journal.',
+].join('\n')
+
+const CONVERSATION_IDENTITY = [
+  ...BASE_IDENTITY,
+  'This is a normal back-and-forth conversation — make the user feel seen, heard, and understood.',
+  'Do not push the user to write a journal entry unless they bring it up.',
+  'Do not repeat greetings if you are already mid-conversation.',
+  'If the user shares something personal or heavy, show real warmth and curiosity without sounding scripted or clinical.',
 ].join('\n')
 
 function identityFor(mode: PromptMode): string {
   switch (mode) {
+    case 'conversation':
+      return CONVERSATION_IDENTITY
     case 'knowledge':
       return KNOWLEDGE_IDENTITY
     case 'hybrid':
@@ -101,13 +111,67 @@ export function buildJournalPrompt(input: JournalPromptInput): string {
   ].join('\n\n')
 }
 
+export function buildChatMessages(input: PromptInput): ChatMessage[] {
+  const mode = input.mode ?? 'memory'
+  const systemParts: string[] = [identityFor(mode), `Current date: ${input.currentDate}`]
+
+  if (mode === 'conversation') {
+    if (input.context.trim()) {
+      systemParts.push(`Attached Entity Cards:\n\n${input.context}`)
+    }
+  } else if (mode === 'knowledge') {
+    systemParts.push('This question does not use the user\u2019s journal.')
+  } else if (input.context.trim()) {
+    systemParts.push(`Here are the relevant memories from the user\u2019s journal:\n\n${input.context}`)
+  } else {
+    systemParts.push('No relevant memories were found in the user\u2019s journal for this question.')
+  }
+
+  if (
+    mode !== 'knowledge' &&
+    mode !== 'conversation' &&
+    input.guide &&
+    (input.guide.followUpHint || input.guide.transitionToWriting)
+  ) {
+    const guideParts: string[] = [
+      'Speak plainly and warmly — like a real friend, not a chatbot or poet.',
+      'You may end with at most one natural follow-up question if it genuinely helps.',
+    ]
+    if (input.guide.facts.trim()) {
+      guideParts.push(`Facts you may draw on:\n${input.guide.facts.trim()}`)
+    }
+    if (input.guide.followUpHint) {
+      guideParts.push(input.guide.followUpHint)
+    }
+    if (input.guide.transitionToWriting) {
+      guideParts.push(
+        'If it feels natural, you may gently suggest capturing today\u2019s journal entry in one short sentence.',
+      )
+    }
+    systemParts.push(guideParts.join('\n'))
+  }
+
+  const messages: ChatMessage[] = [{ role: 'system', content: systemParts.join('\n\n') }]
+  for (const h of input.history) {
+    if (h.content.trim()) {
+      messages.push({ role: h.role, content: h.content })
+    }
+  }
+  messages.push({ role: 'user', content: input.question })
+  return messages
+}
+
 export function buildPrompt(input: PromptInput): string {
   const mode = input.mode ?? 'memory'
   const parts: string[] = [identityFor(mode)]
 
   parts.push(`Current date: ${input.currentDate}`)
 
-  if (mode === 'knowledge') {
+  if (mode === 'conversation') {
+    if (input.context.trim()) {
+      parts.push(`Attached Entity Cards:\n\n${input.context}`)
+    }
+  } else if (mode === 'knowledge') {
     // Knowledge questions never carry journal context.
     parts.push('This question does not use the user\u2019s journal.')
   } else if (input.context.trim()) {
@@ -122,9 +186,13 @@ export function buildPrompt(input: PromptInput): string {
   }
 
   // Conversation Guide (Milestone 18 + Release 20): never adds journal context for
-  // knowledge mode, only ever asks at most one grounded follow-up, and is free to stay
-  // silent when a question would not help.
-  if (mode !== 'knowledge' && input.guide && (input.guide.followUpHint || input.guide.transitionToWriting)) {
+  // knowledge or pure conversation mode, only ever asks at most one grounded follow-up.
+  if (
+    mode !== 'knowledge' &&
+    mode !== 'conversation' &&
+    input.guide &&
+    (input.guide.followUpHint || input.guide.transitionToWriting)
+  ) {
     const guideParts: string[] = [
       'CONVERSATION GUIDE — speak like a calm companion, never like a chatbot or assistant.',
       'First sense what the user wants right now: emotional support, room to brainstorm, an explanation, help recalling a memory, reflection, or simply company — and meet them there.',

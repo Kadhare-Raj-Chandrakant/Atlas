@@ -63,16 +63,31 @@ let keydownHandler: ((e: KeyboardEvent) => void) | null = null
 let buffer = ''
 let currentEditor: EditorInstance | null = null
 let clearTimer: ReturnType<typeof setTimeout> | null = null
+let interruptOnSelection = true
+let appendAtEnd = false
+
+export interface BeginWritingOptions {
+  /** If false, clicking or moving the cursor will not interrupt writing (Esc or typing still will). */
+  interruptOnSelection?: boolean
+  /** If true, always insert at the end of the document instead of the current cursor. */
+  appendAtEnd?: boolean
+}
 
 export function isWriting(): boolean {
   return active
 }
 
-export function beginWriting(editor: EditorInstance, onInterrupt: () => void): void {
+export function beginWriting(
+  editor: EditorInstance,
+  onInterrupt: () => void,
+  options?: BeginWritingOptions,
+): void {
   active = true
   interruptCb = onInterrupt
   buffer = ''
   currentEditor = editor
+  interruptOnSelection = options?.interruptOnSelection ?? true
+  appendAtEnd = options?.appendAtEnd ?? false
 
   // Focus without tripping the interrupt guard (focus dispatches a selection tx).
   inserting = true
@@ -93,13 +108,35 @@ export function beginWriting(editor: EditorInstance, onInterrupt: () => void): v
 function insertText(editor: EditorInstance, text: string): void {
   if (!text) return
   inserting = true
-  const from = editor.state.selection.from
+  let from: number
+  let to: number
   const segments = text.split('\n')
-  segments.forEach((seg, i) => {
-    if (i > 0) editor.chain().splitBlock().run()
-    if (seg) editor.chain().insertContent(seg).run()
-  })
-  const to = editor.state.selection.from
+
+  if (appendAtEnd) {
+    const savedSel = editor.state.selection
+    const endPos = Math.max(1, editor.state.doc.content.size - 1)
+    from = endPos
+    editor.commands.setTextSelection(endPos)
+    segments.forEach((seg, i) => {
+      if (i > 0) editor.chain().splitBlock().run()
+      if (seg) editor.chain().insertContent(seg).run()
+    })
+    to = editor.state.selection.from
+    // Restore the user's cursor if they clicked elsewhere while Atlas was replying.
+    if (savedSel.from !== endPos || savedSel.to !== endPos) {
+      const maxPos = editor.state.doc.content.size
+      const safeFrom = Math.min(savedSel.from, maxPos)
+      const safeTo = Math.min(savedSel.to, maxPos)
+      editor.commands.setTextSelection({ from: safeFrom, to: safeTo })
+    }
+  } else {
+    from = editor.state.selection.from
+    segments.forEach((seg, i) => {
+      if (i > 0) editor.chain().splitBlock().run()
+      if (seg) editor.chain().insertContent(seg).run()
+    })
+    to = editor.state.selection.from
+  }
   inserting = false
 
   if (to > from) {
@@ -193,7 +230,7 @@ export function finishWriting(): void {
  */
 export function handleTransaction(tr: Transaction): void {
   if (!active || inserting) return
-  if (tr.docChanged || tr.selectionSet) {
+  if (tr.docChanged || (interruptOnSelection && tr.selectionSet)) {
     triggerInterrupt()
   }
 }
@@ -209,6 +246,8 @@ function cleanup(): void {
   inserting = false
   interruptCb = null
   buffer = ''
+  interruptOnSelection = true
+  appendAtEnd = false
   if (clearTimer) {
     clearTimeout(clearTimer)
     clearTimer = null

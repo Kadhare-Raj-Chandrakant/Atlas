@@ -175,10 +175,12 @@ export function TodayPage({ initialDate }: TodayPageProps) {
       const text = ed.state.selection.$from.parent.textContent.trim()
       if (!text) return
       e.preventDefault()
+      e.stopPropagation()
       void sendMessage(text)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // Capture phase so we read the current paragraph before ProseMirror splits it on Enter.
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [mode, sendMessage])
 
   if (loading) {

@@ -121,10 +121,11 @@ export function routeQuery(text: string): RouteResult {
     mode = 'hybrid'
   } else if (generalContext) {
     mode = 'knowledge'
-  } else if (personalContext || isMemoryIntent) {
+  } else if (hasMemoryPattern || isMemoryIntent) {
     mode = 'memory'
   } else {
-    mode = 'memory'
+    // Natural conversation by default — only explicit recall queries trigger journal lookup.
+    mode = 'conversation'
   }
 
   return {

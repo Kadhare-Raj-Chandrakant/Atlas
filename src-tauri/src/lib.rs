@@ -33,6 +33,10 @@ pub fn run() {
             commands::find_entries_between_dates,
             commands::find_recent_entries,
             commands::find_entries_by_entity_name,
+            commands::search_memory_chunks,
+            commands::get_matching_entity_cards,
+            commands::add_entity_alias,
+            commands::list_entity_aliases,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

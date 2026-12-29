@@ -36,6 +36,26 @@ function saveProvider(id: ProviderId): void {
   }
 }
 
+function pickDefaultModel(models: AIModel[]): string | null {
+  if (models.length === 0) return null
+  const local = models.filter((m) => (m.size ?? 0) > 0 && !/cloud/i.test(m.name))
+  const candidates = local.length > 0 ? local : models
+  // Prefer strong general chat models (qwen2.5 7B, etc.) over tiny 1B or coder-only models.
+  const preferred = [
+    /^qwen2\.5:7b$/i,
+    /^qwen2\.5:latest$/i,
+    /llama3|mistral|gemma2/i,
+  ]
+  for (const re of preferred) {
+    const match = candidates.find((m) => re.test(m.name) && !/-coder/i.test(m.name))
+    if (match) return match.name
+  }
+  const nonCoder = candidates.filter((m) => !/-coder/i.test(m.name))
+  const pool = nonCoder.length > 0 ? nonCoder : candidates
+  const sorted = [...pool].sort((a, b) => (a.size ?? Number.MAX_SAFE_INTEGER) - (b.size ?? Number.MAX_SAFE_INTEGER))
+  return sorted[0]?.name ?? null
+}
+
 function saveModel(model: string | null): void {
   try {
     if (model) localStorage.setItem(MODEL_KEY, model)
@@ -86,6 +106,10 @@ export const useAIStore = create<AIState>((set, get) => ({
       if (selected && !models.some((m) => m.name === selected)) {
         selected = null
       }
+      if (!selected && available && models.length > 0) {
+        selected = pickDefaultModel(models)
+        if (selected) saveModel(selected)
+      }
 
       provider.setModel(selected)
 
@@ -108,21 +132,30 @@ export const useAIStore = create<AIState>((set, get) => ({
   },
 
   refresh: async () => {
-    const { providerId } = get()
+    const providerId = get().initialized ? get().providerId : loadProvider()
+    aiManager.setActiveProvider(providerId)
     const provider = aiManager.getProvider(providerId)
-    set({ status: 'checking' })
+    set({ status: 'checking', providerId, providerName: provider.name })
 
     try {
       const [available, models] = await Promise.all([provider.isAvailable(), provider.listModels()])
 
-      let selected = get().model
+      let selected = get().model ?? loadModel()
       if (selected && !models.some((m) => m.name === selected)) {
         selected = null
         provider.setModel(null)
         saveModel(null)
       }
+      if (!selected && available && models.length > 0) {
+        selected = pickDefaultModel(models)
+        if (selected) {
+          saveModel(selected)
+        }
+      }
+      provider.setModel(selected)
 
       set({
+        initialized: true,
         available,
         status: available ? 'connected' : 'unavailable',
         models,

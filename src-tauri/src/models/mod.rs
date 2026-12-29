@@ -14,6 +14,56 @@ pub struct Entry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EntryProjection {
+    pub id: String,
+    pub date: String,
+    pub title: String,
+    pub content_text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryChunkResult {
+    pub entry_id: String,
+    pub date: String,
+    pub snippet: String,
+    pub rank: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntitySnippet {
+    pub date: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityCard {
+    pub id: String,
+    pub entity_type: String,
+    pub value: String,
+    pub first_date: String,
+    pub first_snippet: String,
+    pub last_date: String,
+    pub mention_count: i64,
+    pub linked_entities: Vec<String>,
+    pub recent_snippets: Vec<EntitySnippet>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityAlias {
+    pub id: String,
+    pub entity_id: String,
+    pub entity_value: String,
+    pub alias: String,
+    pub alias_normalized: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EntityInput {
     pub entity_type: String,
     pub value: String,
