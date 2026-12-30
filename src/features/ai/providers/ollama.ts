@@ -2,7 +2,8 @@ import type { AIProvider, AIModel, ChatMessage, ProviderId } from '../types'
 
 const DEFAULT_BASE_URL = 'http://localhost:11434'
 const REQUEST_TIMEOUT_MS = 2500
-const FIRST_TOKEN_TIMEOUT_MS = 15000
+const FIRST_TOKEN_TIMEOUT_MS = 6000
+const KEEP_ALIVE = '30m'
 const STOP_SEQUENCES = ['\nUser:', '\n\nUser:']
 
 function withTimeout(ms: number): { controller: AbortController; clear: () => void } {
@@ -75,6 +76,41 @@ export class OllamaProvider implements AIProvider {
       : { num_ctx: 4096, temperature: 0.7 }
   }
 
+  async warmUp(model?: string): Promise<void> {
+    const target = model ?? this.selectedModel
+    if (!target) return
+    const load = async (useCpu: boolean): Promise<void> => {
+      if (useCpu) this.forceCpu = true
+      const { controller, clear } = withTimeout(useCpu ? 45000 : FIRST_TOKEN_TIMEOUT_MS)
+      try {
+        // Minimal 1-token ping loads the model into RAM/VRAM and catches GPU hangs before turn 1.
+        await fetch(`${this.baseUrl}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: target,
+            prompt: 'hi',
+            stream: false,
+            keep_alive: KEEP_ALIVE,
+            options: { ...this.buildOptions(), num_predict: 1 },
+          }),
+        })
+      } finally {
+        clear()
+      }
+    }
+
+    try {
+      await load(this.forceCpu)
+    } catch (err) {
+      if (!this.forceCpu && err instanceof Error && err.name === 'AbortError') {
+        console.warn('Ollama GPU warm-up stalled; switching to CPU (num_gpu: 0).')
+        await load(true).catch(() => {})
+      }
+    }
+  }
+
   async generate(prompt: string, model?: string): Promise<string> {
     const target = model ?? this.selectedModel
     if (!target) return ''
@@ -90,6 +126,7 @@ export class OllamaProvider implements AIProvider {
             model: target,
             prompt,
             stream: false,
+            keep_alive: KEEP_ALIVE,
             options: this.buildOptions(),
             stop: STOP_SEQUENCES,
           }),
@@ -144,6 +181,7 @@ export class OllamaProvider implements AIProvider {
             model: target,
             prompt,
             stream: true,
+            keep_alive: KEEP_ALIVE,
             options: this.buildOptions(),
             stop: STOP_SEQUENCES,
           }),
@@ -227,6 +265,7 @@ export class OllamaProvider implements AIProvider {
           model: target,
           messages,
           stream: false,
+          keep_alive: KEEP_ALIVE,
           options: this.buildOptions(),
         }
         if (/qwen3/i.test(target)) body.think = false
@@ -285,6 +324,7 @@ export class OllamaProvider implements AIProvider {
           model: target,
           messages,
           stream: true,
+          keep_alive: KEEP_ALIVE,
           options: this.buildOptions(),
         }
         if (/qwen3/i.test(target)) body.think = false

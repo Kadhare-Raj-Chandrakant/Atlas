@@ -43,4 +43,6 @@ export interface AIProvider {
     model: string | undefined,
     onToken: (token: string) => void,
   ): Promise<string>
+  /** Silently preload the selected model into memory so the first reply is fast. */
+  warmUp?(model?: string): Promise<void>
 }

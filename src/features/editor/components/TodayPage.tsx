@@ -242,7 +242,7 @@ export function TodayPage({ initialDate }: TodayPageProps) {
   return (
     <div className="relative flex h-full w-full flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-8 py-8">
+        <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col px-10 py-8 pr-20">
           <div className="shrink-0 space-y-3">
             <DateNavigation
               currentDate={currentDate}
@@ -289,8 +289,8 @@ export function TodayPage({ initialDate }: TodayPageProps) {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-neutral-900/80 bg-neutral-950/90 px-8 py-3">
-        <div className="mx-auto w-full max-w-3xl">
+      <div className="shrink-0 border-t border-neutral-900/80 bg-neutral-950/90 px-10 py-3 pr-20">
+        <div className="mx-auto w-full max-w-6xl">
           <EditorFooter
             charCount={charCount}
             isSaving={isSaving}

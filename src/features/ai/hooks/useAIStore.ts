@@ -112,6 +112,10 @@ export const useAIStore = create<AIState>((set, get) => ({
       }
 
       provider.setModel(selected)
+      if (available && selected && provider.warmUp) {
+        // Non-blocking background preload so the first reply doesn't wait for model load/GPU stall.
+        void provider.warmUp(selected)
+      }
 
       set({
         initialized: true,
@@ -153,6 +157,10 @@ export const useAIStore = create<AIState>((set, get) => ({
         }
       }
       provider.setModel(selected)
+      if (available && selected && provider.warmUp) {
+        // Non-blocking background preload so the first reply doesn't wait for model load/GPU stall.
+        void provider.warmUp(selected)
+      }
 
       set({
         initialized: true,
@@ -189,9 +197,13 @@ export const useAIStore = create<AIState>((set, get) => ({
 
   setModel: async (name: string) => {
     const { providerId } = get()
-    aiManager.getProvider(providerId).setModel(name)
+    const provider = aiManager.getProvider(providerId)
+    provider.setModel(name)
     saveModel(name)
     set({ model: name })
+    if (get().available && provider.warmUp) {
+      void provider.warmUp(name)
+    }
   },
 }))
 

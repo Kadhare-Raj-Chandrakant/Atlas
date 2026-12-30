@@ -451,37 +451,121 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
     return () => clearTimeout(timer)
   }, [data, globalData, fitGraph])
 
-  // Native non-passive wheel listener so trackpad pinch-to-zoom & wheel zoom work in WebView2/browsers.
+  // Native non-passive capture listeners so touchpad pinch, wheel zoom, and gesture events
+  // work reliably inside Tauri WebView2 and browsers (never swallowed as passive/browser zoom).
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      cancelAnimation()
 
+    const zoomByFactorAt = (factor: number, clientX: number, clientY: number) => {
       const rect = el.getBoundingClientRect()
-      const cx = e.clientX - rect.left
-      const cy = e.clientY - rect.top
+      const cx = clientX - rect.left
+      const cy = clientY - rect.top
       const t = transformRef.current
-
-      // Trackpad pinch sets ctrlKey; mouse wheel usually has large integer deltaY and deltaX === 0.
-      const isPinch = e.ctrlKey || e.metaKey
-      const isTwoFingerPan = !isPinch && (Math.abs(e.deltaX) > 0 || (e.deltaMode === 0 && Math.abs(e.deltaY) < 40))
-
-      if (isTwoFingerPan) {
-        setTransform({ x: t.x - e.deltaX, y: t.y - e.deltaY, k: t.k })
-        return
-      }
-
-      const sensitivity = isPinch ? 0.012 : e.deltaMode === 1 ? 0.08 : 0.0022
-      const factor = Math.exp(-e.deltaY * sensitivity)
-      const k = Math.max(0.18, Math.min(t.k * factor, 4))
+      const k = Math.max(0.15, Math.min(t.k * factor, 4))
       const x = cx - (cx - t.x) * (k / t.k)
       const y = cy - (cy - t.y) * (k / t.k)
       setTransform({ x, y, k })
     }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
+
+    const onWheel = (e: WheelEvent) => {
+      if (!el.contains(e.target as Node)) return
+      e.preventDefault()
+      e.stopPropagation()
+      cancelAnimation()
+
+      const isPinch = e.ctrlKey || e.metaKey
+      if (isPinch) {
+        // Touchpad pinch-to-zoom (spread fingers = negative deltaY = zoom in).
+        const factor = Math.exp(-e.deltaY * 0.018)
+        zoomByFactorAt(factor, e.clientX, e.clientY)
+        return
+      }
+
+      // Only pan for strongly horizontal two-finger swipes; vertical scroll zooms (like Obsidian).
+      const isHorizontalPan = Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5
+      if (isHorizontalPan) {
+        const t = transformRef.current
+        setTransform({ x: t.x - e.deltaX, y: t.y - e.deltaY, k: t.k })
+        return
+      }
+
+      if (e.deltaY !== 0) {
+        const sensitivity = e.deltaMode === 1 ? 0.12 : e.deltaMode === 2 ? 0.4 : 0.0035
+        const factor = Math.exp(-e.deltaY * sensitivity)
+        zoomByFactorAt(factor, e.clientX, e.clientY)
+      }
+    }
+
+    // Safari/WebKit & some WebViews emit GestureEvent on touchpad pinch.
+    let lastGestureScale = 1
+    const onGestureStart = (e: Event) => {
+      if (!el.contains(e.target as Node)) return
+      e.preventDefault()
+      lastGestureScale = 1
+    }
+    const onGestureChange = (e: Event) => {
+      if (!el.contains(e.target as Node)) return
+      e.preventDefault()
+      const ge = e as Event & { scale?: number; clientX?: number; clientY?: number }
+      const scale = ge.scale ?? 1
+      const factor = scale / (lastGestureScale || 1)
+      lastGestureScale = scale
+      const rect = el.getBoundingClientRect()
+      const cx = ge.clientX ?? rect.left + rect.width / 2
+      const cy = ge.clientY ?? rect.top + rect.height / 2
+      cancelAnimation()
+      zoomByFactorAt(factor, cx, cy)
+    }
+
+    // Multi-touch pinch via PointerEvents (touchscreens & Windows modern pointer stacks).
+    const activePointers = new Map<number, { x: number; y: number }>()
+    let lastPinchDist = 0
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' || !el.contains(e.target as Node)) return
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activePointers.size === 2) {
+        const pts = [...activePointers.values()]
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+      }
+    }
+    const onPointerMove = (e: PointerEvent) => {
+      if (!activePointers.has(e.pointerId)) return
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activePointers.size === 2) {
+        const pts = [...activePointers.values()]
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        if (lastPinchDist > 0 && dist > 0) {
+          cancelAnimation()
+          const midX = (pts[0].x + pts[1].x) / 2
+          const midY = (pts[0].y + pts[1].y) / 2
+          zoomByFactorAt(dist / lastPinchDist, midX, midY)
+        }
+        lastPinchDist = dist
+      }
+    }
+    const onPointerUp = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId)
+      if (activePointers.size < 2) lastPinchDist = 0
+    }
+
+    window.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    window.addEventListener('gesturestart', onGestureStart, { passive: false })
+    window.addEventListener('gesturechange', onGestureChange, { passive: false })
+    el.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerUp)
+
+    return () => {
+      window.removeEventListener('wheel', onWheel, true)
+      window.removeEventListener('gesturestart', onGestureStart)
+      window.removeEventListener('gesturechange', onGestureChange)
+      el.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerUp)
+    }
   }, [cancelAnimation, setTransform])
 
   // ---- Pan ----
