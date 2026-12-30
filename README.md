@@ -1,156 +1,252 @@
 <div align="center">
 
-<h1>Atlas</h1>
+# 🧠 Atlas — Local-First Personal Memory & AI Journal
 
-<a href="https://github.com/Kadhare-Raj-Chandrakant/Atlas">
-  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=400&size=18&duration=3200&pause=1400&color=D4A373&center=true&vCenter=true&width=520&lines=Write+naturally.+Atlas+remembers+everything+else.;Your+local-first+memory+companion.;People%2C+places%2C+projects+%26+nicknames+%E2%80%94+connected+automatically.;Built+with+Tauri%2C+Rust+%26+SQLite+FTS5." alt="Atlas tagline" />
-</a>
+### **Write Naturally. Atlas Remembers the People, Places, Projects, Nicknames & Connections Automatically.**
 
-<br />
+[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
+[![Rust](https://img.shields.io/badge/Rust-2021-DEA584?style=for-the-badge&logo=rust&logoColor=black)](https://www.rust-lang.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-FTS5_BM25-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.sqlite.org/fts5.html)
+[![React](https://img.shields.io/badge/React-18.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Ollama](https://img.shields.io/badge/Ollama-Local_AI-000000?style=for-the-badge&logo=ollama&logoColor=white)](https://ollama.com/)
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
-<p>
-  <img src="https://img.shields.io/badge/Tauri-v2-161B22?style=for-the-badge&logo=tauri&logoColor=D4A373" alt="Tauri v2" />
-  <img src="https://img.shields.io/badge/Rust-2021-161B22?style=for-the-badge&logo=rust&logoColor=D4A373" alt="Rust" />
-  <img src="https://img.shields.io/badge/SQLite-FTS5-161B22?style=for-the-badge&logo=sqlite&logoColor=34D399" alt="SQLite FTS5" />
-  <img src="https://img.shields.io/badge/TypeScript-5.7-161B22?style=for-the-badge&logo=typescript&logoColor=38BDF8" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Local--First-No_Cloud-161B22?style=for-the-badge&logo=lock&logoColor=A78BFA" alt="Local-First" />
-</p>
+<!-- Visual Showcase: drop screenshots/GIFs into docs/assets/ and uncomment
+<br/>
 
-<p>
-  <a href="https://github.com/Kadhare-Raj-Chandrakant/Atlas/stargazers">
-    <img src="https://img.shields.io/github/stars/Kadhare-Raj-Chandrakant/Atlas?style=flat-square&color=D4A373&labelColor=0D1117" alt="GitHub stars" />
-  </a>
-</p>
-
-<p>
-  <a href="#why-atlas">Why Atlas</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#how-it-works">How It Works</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#roadmap">Roadmap</a>
-</p>
+### 🌟 In-Page Conversation Mode & Memory Profile
+![Atlas Memory Profile](docs/assets/atlas-memory-profile.png)
+*Atlas recognizing people, nicknames, first mentions, and connected entities directly inside the journal.*
+-->
 
 </div>
 
-<!-- Drop a screenshot at docs/assets/atlas-memory-profile.png and uncomment below:
-<p align="center">
-  <img src="docs/assets/atlas-memory-profile.png" alt="Atlas Memory Profile" width="900" />
-</p>
--->
+---
+
+## 📌 Table of Contents
+- [Executive Summary](#-executive-summary)
+- [The Fundamental Problem](#-the-fundamental-problem)
+- [System Architecture](#-system-architecture)
+- [Core Technological Pillars](#-core-technological-pillars)
+  - [1. SQLite Storage, Indexing & FTS5 Chunked Retrieval](#1-sqlite-storage-indexing--fts5-chunked-retrieval)
+  - [2. Passive Entity Cards & Anchor-Preserving Recall](#2-passive-entity-cards--anchor-preserving-recall)
+  - [3. Permanent Nicknames & Aliases (`entity_aliases`)](#3-permanent-nicknames--aliases-entity_aliases)
+  - [4. In-Page Conversation Mode & Local AI Provider System](#4-in-page-conversation-mode--local-ai-provider-system)
+  - [5. Memory Profiles, Insights & Force-Directed Knowledge Graph](#5-memory-profiles-insights--force-directed-knowledge-graph)
+- [Quick Start Guide](#-quick-start-guide)
+- [Repository Structure](#-repository-structure)
+- [Comparison Matrix](#-comparison-matrix)
+- [Roadmap](#-roadmap)
+- [Author & Git Remote](#-author--git-remote)
 
 ---
 
-## Why Atlas?
+## 🌟 Executive Summary
 
-Most journaling apps make you organize your own life—folders, tags, manual links. Most AI chats forget who you are the moment you start a new thread.
+Personal journaling breaks down when users are forced to maintain folders, tags, and manual backlinks. Conversational AI breaks down in the opposite direction: every new session forgets the people in your life, drifts into generic replies, or sends private thoughts to the cloud.
 
-- **Zero organizing:** Write plainly in a dark, distraction-free editor. Atlas pulls out people, places, projects, ideas, and tasks automatically.
-- **Memory that survives months:** Say *"I ran into Kabs again today"* and Atlas recognizes the nickname, recalls where it all began, and grounds its reply in your real notes—never inventing details.
-- **Private by default:** Everything lives in a local SQLite database on your machine. AI runs locally through Ollama, and the app stays fully usable offline.
+**Atlas** is a **local-first desktop application** built with **Tauri v2**, **Rust (`rusqlite` bundled SQLite + FTS5)**, and **React/TypeScript**. Users simply write naturally in a dark-mode Tiptap editor. Behind the scenes, Atlas extracts entities (`Person`, `Place`, `Project`, `Idea`, `Task`, `Date`, `Topic`), builds an idempotent co-occurrence graph, indexes paragraph-level chunks in **SQLite FTS5**, and resolves permanent nicknames via **`entity_aliases`**. When you switch into **Conversation Mode** inside the same editor page, Atlas uses compact **Entity Cards** and structured local **Ollama `/api/chat`** calls so that months later, casually mentioning a name or nickname still brings back who they are and *where it all began*—with zero cloud dependency.
 
 ---
 
-## Features
+## 🎯 The Fundamental Problem
 
-| | |
-| :--- | :--- |
-| **Memory Profiles** | Every person, place, project, idea, task, and topic gets a clean profile with mention count, first/last seen dates, connected items, and clickable entry previews. |
-| **"Where it all began" Recall** | Even when someone appears across dozens of entries, Atlas pins your earliest mention alongside your most recent ones—both in chat and in explicit searches. |
-| **Nicknames & Aliases (`entity_aliases`)** | Teach nicknames once directly in chat (*"Rahu is my nickname for Rahul"*, *"I call Rahul Rahu"*, or *"Rahu = Rahul"*) or inline on a Memory Profile. Saved permanently in SQLite with zero LLM calls. |
-| **Multi-Year FTS5 Search** | Journal entries are split into paragraph-level `memory_chunks` indexed by SQLite FTS5 (`bm25` + `snippet`), replacing slow `LIKE` scans with instant ranked retrieval. |
-| **In-Page Conversation Mode** | Toggle straight into a calm back-and-forth companion inside the same editor page. Committed turns stay read-only while Atlas streams via Ollama `/api/chat` with background warm-up. |
-| **Knowledge Graph & Insights** | Force-directed graph (`d3-force`) with pinch/wheel zoom, type filters, and shared-entry counts—paired with a quiet writing-activity heatmap and frequent pairs view. |
+```
+┌───────────────────────────────────────┬────────────────────────────────────────┐
+│        Traditional Note Apps          │        Standard AI Chat Windows        │
+├───────────────────────────────────────┼────────────────────────────────────────┤
+│ ❌ Manual folders, tags & backlinks   │ ❌ Forgets people & context per chat   │
+│ ❌ Static keyword search (no memory)  │ ❌ Invents details when context drops  │
+│ ❌ Friction kills daily writing habit │ ❌ Sends private journals to the cloud │
+└───────────────────────────────────────┴────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────────────┐
+│                      Atlas (Local-First Memory Engine)                         │
+├────────────────────────────────────────────────────────────────────────────────┤
+│ ✅ Zero manual organizing — write naturally, graph & index build automatically │
+│ ✅ FTS5 BM25 chunk retrieval + pinned earliest mention ("Where it all began")  │
+│ ✅ Compact Entity Cards + permanent nicknames (entity_aliases) in local SQLite │
+│ ✅ Optional local Ollama /api/chat with full rule-based offline fallback       │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-## How It Works
+## 🏗️ System Architecture
 
 ```mermaid
 flowchart LR
-    A["Journal Entry<br/>(Tiptap)"] --> B["Entity Extraction<br/>& Normalization"]
-    B --> C["SQLite (WAL)<br/>entries · entities · aliases · FTS5"]
-    C --> D["Entity Card<br/>(first + recent + links)"]
-    D --> E["In-Page AI Chat<br/>(Ollama /api/chat + offline fallback)"]
+    UI["Tiptap Editor &<br/>Conversation Mode"] --> PIPE["Memory Pipeline<br/>(Extract · Normalize · Resolve)"]
+    PIPE --> IPC["Tauri v2 IPC<br/>(invoke commands)"]
+    IPC --> DB["Rust + SQLite (WAL)<br/>entries · entities · relationships<br/>entity_aliases · memory_chunks · FTS5"]
+    DB --> CARD["Compact Entity Card<br/>(origin + count + recent + links)"]
+    DB --> FTS["BM25 FTS5 Chunk Search<br/>(snippet + rank)"]
+    CARD --> AI["Local AI Layer<br/>(Ollama /api/chat + Offline Fallback)"]
+    FTS --> AI
+    AI --> UI
 ```
 
-- **Backend:** Tauri v2 (`src-tauri/`) with Rust `rusqlite` `0.31` (bundled SQLite, WAL mode, append-only migrations at `PRAGMA user_version = 3`).
-- **Frontend:** React `18.3`, TypeScript `5.7`, Vite `6`, Tailwind CSS `3.4`, Zustand `4.5`, Tiptap `2.11`, and `d3-force` `3`.
-- **AI Layer:** Pluggable provider manager (`aiManager`) talking to local Ollama (`http://localhost:11434/api/chat` with automatic CPU fallback and non-blocking warm-up), degrading gracefully to a rule-based engine when offline.
+### Architectural Rules
+- **Strict layering:** React components never call `invoke()` directly; all IPC goes through typed service modules (`*-service.ts`).
+- **SQL isolation:** All queries and migrations live exclusively in Rust (`src-tauri/src/repositories/` and `src-tauri/src/database/`).
+- **Feature-scoped state:** Each vertical slice owns its Zustand store; cross-view navigation lives in `shared/store/app-store.ts` with bounded Back/Forward history.
+- **Graceful offline degradation:** Atlas stays fully functional for journaling, search, Memory Profiles, Insights, Knowledge Graph, and rule-based recall even when Ollama is offline.
 
 ---
 
-## Quick Start
+## ⚙️ Core Technological Pillars
+
+### 1. SQLite Storage, Indexing & FTS5 Chunked Retrieval
+- **WAL mode & foreign keys enabled** (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`), with append-only migrations currently at `PRAGMA user_version = 3`.
+- **Dedicated performance indexes:** `idx_entities_type_value`, `idx_entry_entities_entity_id`, `idx_relationships_entity_b_id`, `idx_memory_chunks_entry_id`, `idx_memory_chunks_date`, and `idx_entity_aliases_entity_id`.
+- **Idempotent relationship diffing:** `save_entities_tx` wraps entity persistence in a single SQLite transaction and applies `update_relationships_diff` (symmetric pair delta) so re-saving or editing an entry **never** inflates edge weights.
+- **Paragraph-level FTS5 index:** Entries are deterministically chunked (`chunk_entry_text`) into `memory_chunks` and synced via SQLite triggers into `memory_chunks_fts` and `entries_fts` (`unicode61`). `search_memory_chunks` returns BM25-ranked snippets with sanitized, stopword-aware FTS5 queries—and free-form questions fall back to FTS5 instead of returning empty arrays.
+- **Bounded projections:** Retrieval commands omit `content_html`, enforce `LIMIT`, and use date-range bounds (`>=` / `<`) instead of `LIKE`.
+
+### 2. Passive Entity Cards & Anchor-Preserving Recall
+- **Compact Entity Cards (`build_entity_card`):** When a known entity name appears in a casual chat message (matched with case-insensitive word boundaries, ignoring common greeting/filler terms), Atlas injects up to **3 compact Entity Cards** containing:
+  - Canonical name & type
+  - Total mention count, `first_date`, and `last_date`
+  - **Origin snippet** (`ORDER BY date ASC LIMIT 1` — *"Where it all began"*)
+  - Top 3 co-occurring/linked entities
+  - Up to 3 most recent snippets (deduplicated against the first mention)
+- **Anchor-preserving explicit recall:** Both `find_entries_by_entity_name` and `retrieveMemory` always pin the **oldest entry (`ASC LIMIT 1`)** alongside the newest entries when results exceed 10—so an entity's beginning is never truncated away after months of writing.
+- **Anti-hallucination rule:** System prompts explicitly treat attached Entity Cards as ground truth for dates, counts, and history, forbidding invented memories outside provided snippets.
+
+### 3. Permanent Nicknames & Aliases (`entity_aliases`)
+- Dedicated SQLite table mapping `alias_normalized (UNIQUE)` → `entities.id` permanently on disk.
+- **Zero-token chat teaching hook:** `parseAliasTeaching` in `ai-conversation.ts` deterministically handles explicit phrases (*"Rahu is my nickname for Rahul"*, *"Rahu is short for Rahul"*, *"my nickname for Rahul is Rahu"*, *"Rahu = Rahul"*, *"I call Rahul Rahu"*) with stopword/time-word guards—returning an immediate confirmation or honest "not in your journal yet" notice with **zero LLM hallucination**.
+- **Unified resolution:** Both `get_matching_entity_cards` (deduplicated by `entity_id`) and `find_entries_by_entity_name` resolve aliases transparently—with strict word-boundary checks so `"mom"` never false-matches inside `"moment"`.
+- Also manageable directly inline via **`+ Add nickname`** on any **Memory Profile**.
+
+### 4. In-Page Conversation Mode & Local AI Provider System
+- **Shared Notebook surface:** Clicking the floating circular AI button transforms the Today editor directly into Conversation Mode—showing what you just wrote under `Today's journal` and automatically responding right away.
+- **Read-only committed history:** A ProseMirror `convoLockPlugin` (`filterTransaction`) strictly protects `Today's journal`, `You` / `Atlas` labels, and committed Atlas replies from `Backspace`, `Delete`, `Cut`, `Paste`, `Drop`, and `Undo`, while keeping text selection and copying working.
+- **Click-safe streaming:** Clicking or selecting text in the chat never cancels Atlas's reply (only `Escape` or actual typing interrupts), and streamed sentences land cleanly inside Atlas's reply block without hijacking your cursor.
+- **Session-aware reopen behavior:** Reopening Atlas later the same day keeps earlier saved notes quietly as background context (`earlierContext`) without dumping them back onto the Conversation Mode page.
+- **Hardened Ollama provider (`localhost:11434`):** Structured **`/api/chat`** messages (`system`/`user`/`assistant`), NDJSON line buffering across chunks, automatic **non-blocking startup warm-up** (`keep_alive: '30m'`), smart default model selection (prefers strong local chat models like `qwen2.5:7b` over tiny 1B or coder-only models), and an automatic **6s first-byte GPU-stall → CPU (`num_gpu: 0`) fallback**.
+
+### 5. Memory Profiles, Insights & Force-Directed Knowledge Graph
+- **Memory (formerly Entities):** Searchable 2-column card grid with `Most mentioned` / `A–Z` sort, category filter pills with live counts (`Dates` hidden by default), and rich **Memory Profile** pages displaying alias pills, `Mentions / First mentioned / Last mentioned` stats, *"Where it all began"* origin card, clickable `Connected to` chips, and recent entry previews.
+- **Memory Insights:** Editorial dark-mode summary strip, local-timezone-safe 12-month writing activity heatmap (with month labels & legend), proportional hairline frequency panels, `Often mentioned together` pairs, and recent entries.
+- **Knowledge Graph & Memory Explorer:** Interactive `d3-force` graph with native non-passive **trackpad pinch/wheel zoom**, auto-fit on load, category filter toggles, highlighted link counts, a clean click-to-inspect side card (`Focus` / `Profile →`), and quick-pick starter items in neighborhood mode.
+- **Hover Calendar & Month Picker:** Hovering over the date header opens the calendar; clicking the month title switches to a 3×4 month grid with real per-month page counts, year arrows, and inline entry previews on day hover.
+- **App-Wide Navigation History:** Back/Forward buttons in the top bar (plus hardware mouse side-button support) with a bounded 50-entry stack.
+
+---
+
+## 🚀 Quick Start Guide
 
 ### Prerequisites
-- **Node.js** (18+) and **npm**
-- **Rust** (`>= 1.77.2`) and Tauri v2 system prerequisites
-- **Ollama** *(optional, for local AI chat)* — e.g. `ollama pull qwen2.5:7b`
+- **Node.js** `18+` and **npm**
+- **Rust** `>= 1.77.2` (with Tauri v2 OS build tools; on Windows, Visual Studio Build Tools with C++ desktop workload)
+- **[Ollama](https://ollama.com/)** *(optional, for local AI chat)* — e.g. `ollama pull qwen2.5:7b`
 
 ### Run in Development
-
 ```bash
-git clone https://github.com/Kadhare-Raj-Chandrakant/Atlas.git
+git clone git@github.com:Kadhare-Raj-Chandrakant/Atlas.git
 cd Atlas
 npm install
 npm run tauri:dev
 ```
+> Always launch with **`npm run tauri:dev`** (not plain `npm run dev`) so the Rust backend and SQLite/FTS5 database run alongside the UI.
 
-> Always launch with `npm run tauri:dev` (not plain `npm run dev`) so the Rust + SQLite backend runs.
-
-<details>
-<summary><strong>Verification, Build &amp; Troubleshooting</strong></summary>
-
-<br />
-
+### Verification & Production Build
 ```bash
-# Type-check & production frontend bundle
+# Frontend checks & build
 npm run typecheck
-npm run build
-
-# Lint & formatting checks
 npm run lint
 npm run format:check
+npm run build
 
-# Rust backend check & tests (includes migration, FTS5, Entity Card & alias tests)
+# Rust checks & tests (migration v1→v3, FTS5, Entity Cards, aliases, e2e memory)
 cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# Desktop production build
+# Desktop production bundle
 npm run tauri:build
 ```
 
-- **Windows Tauri builds:** Ensure Visual Studio Build Tools with the C++ desktop workload (`link.exe`) is installed.
-- **No Ollama running?** Atlas still works for journaling, search, Memory Profiles, Insights, Knowledge Graph, and rule-based memory recall.
-- **First AI reply feels slow?** Atlas pre-warms your selected model in the background on startup and keeps it alive for 30 minutes. Open **Settings** to confirm the provider is set to **Ollama** and a local model is selected.
+---
 
-</details>
+## 📂 Repository Structure
+
+```text
+Atlas/
+├── README.md                              # Project documentation & architecture overview
+├── package.json                           # Frontend scripts & dependencies (React 18, Tiptap, d3-force)
+├── docs/                                  # Permanent architecture rules, state & changelog
+│   ├── AI_SPEC.md
+│   ├── PROJECT_STATE.md
+│   └── CHANGELOG.md
+│
+├── src-tauri/                             # Rust / Tauri v2 Backend
+│   ├── Cargo.toml                         # rusqlite 0.31 (bundled SQLite + FTS5), tauri 2, serde, uuid
+│   ├── tests/
+│   │   └── e2e_memory.rs                  # End-to-end memory persistence verification
+│   └── src/
+│       ├── lib.rs                         # Tauri builder, DB setup & invoke handler registration
+│       ├── database/connection.rs         # SQLite WAL, schema, triggers, v2/v3 migrations & unit tests
+│       ├── models/mod.rs                  # Serde camelCase models (Entry, EntityCard, EntityAlias, etc.)
+│       ├── repositories/mod.rs            # All SQL, FTS5 chunking, idempotent diffs & card queries
+│       └── commands/mod.rs                # Thin Tauri IPC command handlers
+│
+└── src/                                   # React 18 + TypeScript Frontend
+    ├── App.tsx                            # Shell, sidebar navigation & view routing
+    ├── core/memory/                       # Domain logic (no React UI)
+    │   ├── entry-service.ts               # Save/load entry IPC & pipeline trigger
+    │   ├── normalization/index.ts         # Block-aware stripHtml, tokenization & stopword list
+    │   ├── extraction/extractors/         # Heuristic extractors (Person, Place, Project, Idea, Task, Topic, Date)
+    │   ├── pipeline/stages/               # Extraction → normalization → resolution → persistence
+    │   └── entities/service.ts            # Typed IPC wrappers for Memory Profiles, cards & aliases
+    ├── shared/
+    │   ├── layout/                        # AppShell, Sidebar, TopBar (Back/Forward), MainContent
+    │   └── store/app-store.ts             # Cross-view navigation stack (max 50 entries)
+    └── features/
+        ├── editor/                        # TodayPage, Tiptap Editor, Living Ink, convoLockPlugin, Calendar
+        ├── entities/                      # Redesigned Memory grid & Memory Profile detail view
+        ├── insights/                      # Memory Insights dashboard & local-timezone heatmap
+        ├── graph/                         # Force-directed Knowledge Graph & Memory Explorer
+        ├── search/                        # Unified local FTS5 search view
+        ├── ai/                            # AIProviderManager, Ollama (/api/chat + warm-up + CPU fallback), store
+        └── assistant/                     # Query Router, FTS5 retrieval, Entity Cards, alias hook, prompts
+```
 
 ---
 
-## Roadmap
+## 📊 Comparison Matrix
 
-- [x] **Slice 1 — Multi-Year Storage & FTS5 Retrieval:** Foreign-key indexes, idempotent relationship diffs, `memory_chunks`, and BM25 FTS5 search with free-form fallback.
-- [x] **Slice 2 — Passive Entity Cards & Anchor Recall:** Word-boundary matching (max 3 cards/turn) with earliest-entry pinning in conversation and explicit recall.
-- [x] **Slice 3 — Permanent Nicknames & Aliases:** `entity_aliases` table, zero-token chat teaching hook, and alias resolution across cards and searches.
-- [x] **Memory, Insights & Graph Redesign:** Flat dark card grid, Memory Profiles with inline nickname management, clean heatmap/insights, pinch/wheel graph zoom, hover calendar with month picker, and app-wide Back/Forward nav.
-- [ ] **Local Embeddings & Semantic Recall:** Meaning-based retrieval across years of notes when exact keywords don't match.
-- [ ] **Rolling Long-Term Summaries:** Periodic weekly/monthly digests for richer multi-year companion continuity.
+| Capability | Traditional Note Apps | Standard AI Chat Windows | **Atlas** |
+|:---|:---:|:---:|:---:|
+| **Manual Organization** | Required (folders/tags) | None | **None (Automatic Extraction)** |
+| **Long-Term People & Place Recall** | Manual search only | Lost between sessions | **Automatic Entity Cards + Origin Pin** |
+| **Nickname / Alias Memory** | Manual linking | Forgotten | **Permanent (`entity_aliases` in SQLite)** |
+| **Full-Text Search Scale** | App-dependent | N/A | **SQLite FTS5 BM25 over Paragraph Chunks** |
+| **In-Page Journal Collaboration** | Separate plugin/window | Separate web app | **Built into the Same Editor Surface** |
+| **Privacy & Offline Support** | Varies | Cloud required | **100% Local-First + Offline Rule Fallback** |
 
 ---
 
-<details>
-<summary><strong>Star History</strong></summary>
+## 🧭 Roadmap
 
-<br />
+- [x] **Slice 1 — SQLite Indexing, Write Correctness & FTS5 Retrieval** (`memory_chunks`, `entries_fts`, `memory_chunks_fts`, idempotent relationship diffs, bounded projections)
+- [x] **Slice 2 — Passive Entity Cards & Anchor-Preserving Recall** (word-boundary matching, max 3 cards/turn, pinned earliest mention)
+- [x] **Slice 3 — Permanent Nicknames & Aliases** (`entity_aliases` table, zero-token chat teaching hook, unified resolution)
+- [x] **UI & UX Polish Pass** (Memory Profiles, Insights heatmap, Knowledge Graph gesture zoom + inspector, read-only chat turns, hover calendar + month counts, Back/Forward nav, Ollama warm-up)
+- [ ] **Local Embeddings & Semantic Recall** — meaning-based retrieval when exact keywords don't match across years of entries
+- [ ] **Rolling Long-Term Summaries** — periodic weekly/monthly digests for deeper multi-year continuity
+- [ ] **Real Hero Screenshots / Demo GIF** — live captures in `docs/assets/`
 
-<p align="center">
-  <a href="https://star-history.com/#Kadhare-Raj-Chandrakant/Atlas&Date">
-    <img src="https://api.star-history.com/svg?repos=Kadhare-Raj-Chandrakant/Atlas&type=Date&theme=dark" alt="Star History Chart" width="700" />
-  </a>
-</p>
+---
 
-</details>
+## 👤 Author & Git Remote
 
-<p align="center">
-  <sub>Made for quiet thinking and honest memory — everything stays on your device.</sub>
-</p>
+- **Author**: Chandrakant Raj Kadhare
+- **Repository**: [`git@github.com:Kadhare-Raj-Chandrakant/Atlas.git`](https://github.com/Kadhare-Raj-Chandrakant/Atlas)
+- **License**: Released under the [MIT License](LICENSE).
+
+<div align="center">
+<i>Built for local-first personal memory — write naturally, keep everything on your device.</i>
+</div>
