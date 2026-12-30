@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🧠 Atlas — Local-First Personal Memory & AI Journal
+<img src="public/atlas-logo.png" alt="Atlas logo" width="110" />
+
+# Atlas — Local-First Personal Memory & AI Journal
 
 ### **Write Naturally. Atlas Remembers the People, Places, Projects, Nicknames & Connections Automatically.**
 
@@ -11,6 +13,10 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Ollama](https://img.shields.io/badge/Ollama-Local_AI-000000?style=for-the-badge&logo=ollama&logoColor=white)](https://ollama.com/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
+
+<br/>
+
+[![Download Atlas](https://img.shields.io/badge/Download-Atlas_Latest_Release-6366F1?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Kadhare-Raj-Chandrakant/Atlas/releases/latest)
 
 <!-- Visual Showcase: drop screenshots/GIFs into docs/assets/ and uncomment
 <br/>
@@ -34,6 +40,7 @@
   - [3. Permanent Nicknames & Aliases (`entity_aliases`)](#3-permanent-nicknames--aliases-entity_aliases)
   - [4. In-Page Conversation Mode & Local AI Provider System](#4-in-page-conversation-mode--local-ai-provider-system)
   - [5. Memory Profiles, Insights & Force-Directed Knowledge Graph](#5-memory-profiles-insights--force-directed-knowledge-graph)
+- [Download Atlas](#-download-atlas)
 - [Quick Start Guide](#-quick-start-guide)
 - [Repository Structure](#-repository-structure)
 - [Comparison Matrix](#-comparison-matrix)
@@ -134,6 +141,20 @@ flowchart LR
 - **Knowledge Graph & Memory Explorer:** Interactive `d3-force` graph with native non-passive **trackpad pinch/wheel zoom**, auto-fit on load, category filter toggles, highlighted link counts, a clean click-to-inspect side card (`Focus` / `Profile →`), and quick-pick starter items in neighborhood mode.
 - **Hover Calendar & Month Picker:** Hovering over the date header opens the calendar; clicking the month title switches to a 3×4 month grid with real per-month page counts, year arrows, and inline entry previews on day hover.
 - **App-Wide Navigation History:** Back/Forward buttons in the top bar (plus hardware mouse side-button support) with a bounded 50-entry stack.
+
+---
+
+## 📥 Download Atlas
+
+Download the installer for your OS from **[GitHub Releases](https://github.com/Kadhare-Raj-Chandrakant/Atlas/releases/latest)** — no coding or terminal required.
+
+| Platform | Installer | Install Notes |
+|:---|:---|:---|
+| **Windows** | `Atlas_*_x64-setup.exe` | Keep the default install folder for a no-admin install and automatic Desktop shortcut. Because releases are currently unsigned, click **More info → Run anyway** if SmartScreen prompts. |
+| **Linux** | `.AppImage` or `.deb` | Make the `.AppImage` executable and launch it, or install the `.deb` package with your software manager. |
+| **macOS** *(Apple Silicon)* | `.dmg` | Open the `.dmg` and drag **Atlas** into **Applications**. |
+
+> **Local AI with one click:** Journaling, Memory Profiles, Insights, Search, and Knowledge Graph work offline out of the box. When you want local AI chat, click **Enable Atlas AI** inside the app — it checks for an existing Ollama install and handles setup without a terminal.
 
 ---
 
