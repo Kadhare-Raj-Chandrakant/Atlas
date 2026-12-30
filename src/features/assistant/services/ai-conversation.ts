@@ -11,8 +11,10 @@ import { planConversationGuide, type GuidePlan } from './conversation-guide'
 export interface AIConversationInput {
   history: { role: 'user' | 'assistant'; content: string }[]
   question: string
-  /** Plain text of what the user just wrote on today's journal page. */
+  /** Plain text of what the user just wrote in the current session. */
   journalContext?: string
+  /** Plain text of earlier saved notes from today (background memory only). */
+  earlierContext?: string
   /** Optional explicit prompt mode (e.g. 'conversation' when auto-reacting to today's journal). */
   forceMode?: PromptMode
   onToken: (token: string) => void
@@ -140,18 +142,24 @@ export async function runAIConversation(
   let citations: Citation[] = []
   let context = ''
   let promptMode: PromptMode = 'memory'
+  const earlierBlock = input.earlierContext?.trim()
+    ? `Earlier notes from today (background memory only — do not re-read or recap unless asked):\n${input.earlierContext.trim().slice(0, 2000)}`
+    : ''
   const todayBlock = input.journalContext?.trim()
-    ? `What the user just wrote in today\u2019s journal:\n${input.journalContext.trim().slice(0, 3500)}`
+    ? `What the user just wrote right now:\n${input.journalContext.trim().slice(0, 3500)}`
     : ''
 
   if (effectiveMode === 'conversation') {
     // Real back-and-forth through the local LLM; passively inject compact Entity Cards (max 3)
-    // only when known SQLite entity names appear in the user message.
+    // only when known SQLite entity names appear in the user message or today's notes.
     promptMode = 'conversation'
     const parts: string[] = []
+    if (earlierBlock) parts.push(earlierBlock)
     if (todayBlock) parts.push(todayBlock)
     try {
-      const cardQuery = todayBlock ? `${input.question}\n${input.journalContext ?? ''}` : input.question
+      const cardQuery = [input.question, input.journalContext ?? '', input.earlierContext ?? '']
+        .filter(Boolean)
+        .join('\n')
       const cards = await getMatchingEntityCards(cardQuery, 3)
       if (cards.length > 0) {
         parts.push(cards.map(formatEntityCard).join('\n\n'))
@@ -174,7 +182,7 @@ export async function runAIConversation(
       rawQuery: input.question,
     })
     citations = memory.citations
-    context = [todayBlock, memory.context].filter(Boolean).join('\n\n')
+    context = [earlierBlock, todayBlock, memory.context].filter(Boolean).join('\n\n')
   }
 
   const plan =

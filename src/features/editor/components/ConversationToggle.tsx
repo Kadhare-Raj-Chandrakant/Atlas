@@ -39,7 +39,7 @@ export function ConversationToggle() {
       aria-label={active ? 'Return to the journal' : 'Talk with Atlas inside your journal'}
       aria-pressed={active}
       className={[
-        'group absolute right-0 top-1/2 z-30 -translate-y-1/2',
+        'group absolute right-7 top-1/2 z-30 -translate-y-1/2',
         'flex h-10 w-10 items-center justify-center rounded-full',
         'border backdrop-blur-xl',
         'transition-[transform,opacity,background-color,border-color,box-shadow,color] duration-500 ease-out',

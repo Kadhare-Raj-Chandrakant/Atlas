@@ -95,6 +95,7 @@ interface CoWriterState {
   messages: CoWriterMessage[]
   journalContext: string
   journalPreview: string
+  earlierContext: string
   isProcessing: boolean
   isWriting: boolean
   awaitingConfirm: boolean
@@ -103,7 +104,7 @@ interface CoWriterState {
   editor: EditorInstance | null
   enterConversation: () => void
   exitConversation: () => void
-  setJournalContext: (contextText: string, previewText: string) => void
+  setJournalContext: (contextText: string, previewText: string, earlierText?: string) => void
   clearJournalContext: () => void
   setEditor: (editor: EditorInstance | null) => void
   syncConversationSurface: () => void
@@ -130,6 +131,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
     messages: [],
     journalContext: '',
     journalPreview: '',
+    earlierContext: '',
     isProcessing: false,
     isWriting: false,
     awaitingConfirm: false,
@@ -146,10 +148,10 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       set({ mode: 'editor' })
     },
 
-    setJournalContext: (contextText, previewText) =>
-      set({ journalContext: contextText, journalPreview: previewText }),
+    setJournalContext: (contextText, previewText, earlierText = '') =>
+      set({ journalContext: contextText, journalPreview: previewText, earlierContext: earlierText }),
 
-    clearJournalContext: () => set({ journalContext: '', journalPreview: '' }),
+    clearJournalContext: () => set({ journalContext: '', journalPreview: '', earlierContext: '' }),
 
     setEditor: (editor) => set({ editor }),
 
@@ -197,6 +199,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           history: [],
           question: 'Respond warmly and naturally to what I just wrote above.',
           journalContext,
+          earlierContext: get().earlierContext || undefined,
           forceMode: 'conversation',
           onToken: (token) => {
             if (inline && editor) {
@@ -309,6 +312,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           history,
           question: trimmed,
           journalContext: get().journalContext || undefined,
+          earlierContext: get().earlierContext || undefined,
           onToken: (token) => {
             if (inline && editor) {
               if (pendingAssistantId !== assistantId) return

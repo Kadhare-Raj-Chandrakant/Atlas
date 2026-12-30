@@ -1262,6 +1262,15 @@ pub fn list_entity_aliases(conn: &Connection) -> rusqlite::Result<Vec<EntityAlia
     rows.collect::<Result<Vec<_>, _>>()
 }
 
+const IGNORED_CARD_TERMS: &[&str] = &[
+    "hello", "hey", "hi", "bye", "goodbye", "thanks", "thank", "okay", "ok",
+    "yes", "yeah", "yep", "nope", "sure", "test", "testing", "today", "tomorrow",
+    "yesterday", "morning", "afternoon", "evening", "night", "work", "day", "week",
+    "time", "nice", "good", "great", "fine", "bad", "went", "talk", "talked",
+    "met", "walk", "like", "really", "actually", "almost", "around", "already",
+    "always", "still", "well", "thing", "things", "just", "feeling", "feel",
+];
+
 pub fn get_matching_entity_cards(
     conn: &Connection,
     message: &str,
@@ -1310,6 +1319,9 @@ pub fn get_matching_entity_cards(
             continue;
         }
         let term_lower = term.to_lowercase();
+        if IGNORED_CARD_TERMS.contains(&term_lower.as_str()) {
+            continue;
+        }
         if contains_word_boundary(&lower_msg, &term_lower) {
             if let Some(card) = build_entity_card(conn, &id)? {
                 seen_entity_ids.insert(id);

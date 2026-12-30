@@ -186,21 +186,12 @@ export function TodayPage({ initialDate }: TodayPageProps) {
         : ''
       if (liveText) savedDraftHtmlRef.current = liveHtml
 
-      // Avoid duplicating identical text when the user already saved/pasted it earlier today.
-      const normEarlier = earlierText.replace(/\s+/g, ' ')
-      const normLive = liveText.replace(/\s+/g, ' ')
-      const combinedText =
-        earlierText && liveText
-          ? normEarlier.includes(normLive)
-            ? earlierText
-            : normLive.includes(normEarlier)
-              ? liveText
-              : `${earlierText}\n\n${liveText}`
-          : earlierText || liveText
-
-      setJournalContext(combinedText, combinedText)
+      // Show ONLY what the user wrote in this session on the Conversation Mode page.
+      // Earlier saved notes from today stay quietly as background memory so Atlas
+      // remembers them without dumping or re-reading them on reopen.
+      setJournalContext(liveText, liveText, earlierText)
       syncConversationSurface()
-      if (combinedText && useCoWriterStore.getState().messages.length === 0) {
+      if (liveText && useCoWriterStore.getState().messages.length === 0) {
         void respondToJournal()
       }
     }
@@ -249,67 +240,66 @@ export function TodayPage({ initialDate }: TodayPageProps) {
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-2xl flex-col px-6 py-8">
-      <div className="shrink-0 space-y-3">
-        <DateNavigation
-          currentDate={currentDate}
-          onSelectDate={navigateToDate}
-        />
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-neutral-100">
-            {mode === 'conversation'
-              ? 'What’s on your mind?'
-              : isToday(currentDate)
-                ? 'What happened today?'
-                : 'What happened on this day?'}
-          </h1>
-          <p className="text-sm leading-relaxed text-neutral-600">
-            {mode === 'conversation'
-              ? 'Talk with Atlas as you write — it replies right here in your journal.'
-              : 'Write naturally. Atlas will organize everything for you.'}
-          </p>
-        </div>
-      </div>
-
-      <div key={currentDate} className="relative mt-8 min-h-0 flex-1">
-        {/* A single living surface. In journal mode it holds the day's entry; in
-            conversation mode the store renders the shared notebook (Atlas replies
-            inline). The inner region scrolls so the editor always reserves space and
-            the footer can never be overlapped by the journal. One document, no
-            separate chat panel. */}
-        <div className="h-full overflow-y-auto pr-1">
-          <Editor content={savedDraftHtmlRef.current || entry!.content} onUpdate={handleEditorUpdate} />
-
-          {mode !== 'conversation' && previousNotesHtml && (
-            <div className="mt-10 border-t border-neutral-800/80 pt-6">
-              <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                <Icon name="journal" size={14} className="text-primary-400" />
-                <span>Earlier notes from today ({new Date(currentDate + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})</span>
-              </div>
-              <div
-                className="prose prose-invert max-w-none text-sm text-neutral-400 opacity-85 space-y-2"
-                dangerouslySetInnerHTML={{ __html: previousNotesHtml }}
-              />
+    <div className="relative flex h-full w-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-8 py-8">
+          <div className="shrink-0 space-y-3">
+            <DateNavigation
+              currentDate={currentDate}
+              onSelectDate={navigateToDate}
+            />
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-neutral-100">
+                {mode === 'conversation'
+                  ? 'What’s on your mind?'
+                  : isToday(currentDate)
+                    ? 'What happened today?'
+                    : 'What happened on this day?'}
+              </h1>
+              <p className="text-sm leading-relaxed text-neutral-600">
+                {mode === 'conversation'
+                  ? 'Talk with Atlas as you write — it replies right here in your journal.'
+                  : 'Write naturally. Atlas will organize everything for you.'}
+              </p>
             </div>
-          )}
-        </div>
-
-        {mode === 'conversation' && messages.length === 0 && !journalPreview.trim() && !isWriting && !isProcessing && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <ConversationEmptyState />
           </div>
-        )}
 
-        <ConversationToggle />
+          <div key={currentDate} className="relative mt-8 flex-1 pb-6">
+            <Editor content={savedDraftHtmlRef.current || entry!.content} onUpdate={handleEditorUpdate} />
+
+            {mode !== 'conversation' && previousNotesHtml && (
+              <div className="mt-10 border-t border-neutral-800/80 pt-6">
+                <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                  <Icon name="journal" size={14} className="text-primary-400" />
+                  <span>Earlier notes from today ({new Date(currentDate + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})</span>
+                </div>
+                <div
+                  className="prose prose-invert max-w-none text-sm text-neutral-400 opacity-85 space-y-2"
+                  dangerouslySetInnerHTML={{ __html: previousNotesHtml }}
+                />
+              </div>
+            )}
+
+            {mode === 'conversation' && messages.length === 0 && !journalPreview.trim() && !isWriting && !isProcessing && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <ConversationEmptyState />
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
-      <div className="mt-4 shrink-0">
-        <EditorFooter
-          charCount={charCount}
-          isSaving={isSaving}
-          lastSaved={lastSaved}
-        />
+      <div className="shrink-0 border-t border-neutral-900/80 bg-neutral-950/90 px-8 py-3">
+        <div className="mx-auto w-full max-w-3xl">
+          <EditorFooter
+            charCount={charCount}
+            isSaving={isSaving}
+            lastSaved={lastSaved}
+          />
+        </div>
       </div>
+
+      <ConversationToggle />
     </div>
   )
 }

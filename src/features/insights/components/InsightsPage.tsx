@@ -3,51 +3,90 @@ import { useAppStore } from '@/shared/store/app-store'
 import type { MemoryInsights, EntityInsightItem } from '../types'
 import { getMemoryInsights } from '../services/insights-service'
 
+const TYPE_DOT: Record<string, string> = {
+  Person: 'bg-sky-400',
+  Project: 'bg-violet-400',
+  Place: 'bg-emerald-400',
+  Idea: 'bg-amber-400',
+  Task: 'bg-rose-400',
+  Topic: 'bg-teal-400',
+}
+
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 function formatDate(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number)
-  const date = new Date(y, m - 1, d)
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  if (!y || !m || !d) return dateStr
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
 }
 
 function shortDate(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number)
-  const date = new Date(y, m - 1, d)
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  if (!y || !m || !d) return dateStr
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  })
 }
 
-function formatStreak(streak: number): string {
-  if (streak === 0) return 'No active streak'
-  return `${streak} day${streak === 1 ? '' : 's'}`
+function plural(n: number, singular: string, pluralForm: string): string {
+  return `${n} ${n === 1 ? singular : pluralForm}`
 }
 
-interface EntityCardProps {
-  item: EntityInsightItem
-  onClick: (id: string) => void
+interface TopGroupProps {
+  title: string
+  dotClass: string
+  items: EntityInsightItem[]
+  onSelect: (id: string) => void
 }
 
-function EntityCard({ item, onClick }: EntityCardProps) {
+function TopGroup({ title, dotClass, items, onSelect }: TopGroupProps) {
+  const top = items.slice(0, 5)
+  const max = Math.max(...top.map((i) => i.count), 1)
+
   return (
-    <button
-      type="button"
-      onClick={() => onClick(item.id)}
-      className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-900/50 px-4 py-3 text-sm transition-colors hover:border-neutral-700 hover:bg-neutral-800/30"
-    >
-      <span className="text-neutral-200">{item.value}</span>
-      <span className="ml-2 text-xs text-neutral-500">{item.count}</span>
-    </button>
-  )
-}
+    <div className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+        <h3 className="text-xs font-medium uppercase tracking-wider text-neutral-400">
+          {title}
+        </h3>
+      </div>
 
-interface StatCardProps {
-  label: string
-  value: string | number
-}
-
-function StatCard({ label, value }: StatCardProps) {
-  return (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-900/50 px-4 py-3 transition-colors hover:border-neutral-700">
-      <div className="text-2xl font-semibold text-neutral-100">{value}</div>
-      <div className="mt-0.5 text-xs text-neutral-500">{label}</div>
+      <div className="space-y-1">
+        {top.map((item) => {
+          const widthPct = Math.max(8, Math.round((item.count / max) * 100))
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelect(item.id)}
+              className="group relative flex w-full items-center justify-between overflow-hidden rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-neutral-800/60"
+            >
+              <span
+                className="pointer-events-none absolute inset-y-0 left-0 bg-neutral-800/40 transition-colors group-hover:bg-neutral-700/30"
+                style={{ width: `${widthPct}%` }}
+                aria-hidden="true"
+              />
+              <span className="relative truncate text-neutral-200 group-hover:text-white">
+                {item.value}
+              </span>
+              <span className="relative ml-3 shrink-0 text-xs tabular-nums text-neutral-500">
+                {item.count}
+              </span>
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -60,6 +99,9 @@ export function InsightsPage() {
   useEffect(() => {
     getMemoryInsights()
       .then(setInsights)
+      .catch((err) => {
+        console.error('Failed to load insights:', err)
+      })
       .finally(() => setLoading(false))
   }, [])
 
@@ -77,49 +119,63 @@ export function InsightsPage() {
     [navigate],
   )
 
-  const handleRelationshipEntityClick = useCallback(
-    (entityId: string) => {
-      navigate('entity-detail', { entityId })
-    },
-    [navigate],
-  )
-
-  const heatmapData = useMemo(() => {
-    if (!insights) return []
+  const { weeks, activeDaysLastYear, maxCount, monthLabels } = useMemo(() => {
+    if (!insights) {
+      return { weeks: [] as Array<Array<{ date: string; count: number }>>, activeDaysLastYear: 0, maxCount: 1, monthLabels: [] as Array<{ weekIdx: number; label: string }> }
+    }
     const today = new Date()
-    const days: Array<{ date: string; count: number }> = []
+    today.setHours(0, 0, 0, 0)
     const activityMap = new Map(insights.dailyActivity.map((d) => [d.date, d.count]))
+    const days: Array<{ date: string; count: number; month: number }> = []
 
+    let activeDays = 0
     for (let i = 364; i >= 0; i--) {
       const d = new Date(today)
       d.setDate(d.getDate() - i)
-      const dateStr = d.toISOString().split('T')[0]
-      days.push({ date: dateStr, count: activityMap.get(dateStr) || 0 })
+      const dateStr = toLocalDateStr(d)
+      const count = activityMap.get(dateStr) || 0
+      if (count > 0) activeDays++
+      days.push({ date: dateStr, count, month: d.getMonth() })
     }
 
-    return days
+    const groupedWeeks: Array<Array<{ date: string; count: number; month: number }>> = []
+    for (let i = 0; i < days.length; i += 7) {
+      groupedWeeks.push(days.slice(i, i + 7))
+    }
+
+    const labels: Array<{ weekIdx: number; label: string }> = []
+    let lastMonth = -1
+    groupedWeeks.forEach((week, wi) => {
+      const first = week[0]
+      if (first && first.month !== lastMonth) {
+        const [y, m, day] = first.date.split('-').map(Number)
+        const label = new Date(y, m - 1, day).toLocaleDateString('en-US', { month: 'short' })
+        labels.push({ weekIdx: wi, label })
+        lastMonth = first.month
+      }
+    })
+
+    const max = Math.max(...days.map((d) => d.count), 1)
+    return {
+      weeks: groupedWeeks,
+      activeDaysLastYear: activeDays,
+      maxCount: max,
+      monthLabels: labels,
+    }
   }, [insights])
 
-  const totalDays = heatmapData.length
-  const maxCount = Math.max(...heatmapData.map((d) => d.count), 1)
-
-  function heatmapOpacity(count: number): string {
-    if (count === 0) return 'bg-neutral-800'
-    const intensity = Math.min(count / maxCount, 1)
-    if (intensity > 0.66) return 'bg-primary-500'
-    if (intensity > 0.33) return 'bg-primary-500/60'
-    return 'bg-primary-500/30'
-  }
-
-  const weeks: typeof heatmapData[] = []
-  for (let i = 0; i < totalDays; i += 7) {
-    weeks.push(heatmapData.slice(i, i + 7))
+  function cellColor(count: number): string {
+    if (count === 0) return 'bg-neutral-800/70'
+    const ratio = count / maxCount
+    if (ratio > 0.66) return 'bg-primary-400'
+    if (ratio > 0.33) return 'bg-primary-500/65'
+    return 'bg-primary-500/35'
   }
 
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center" role="status" aria-live="polite">
-        <p className="text-sm text-neutral-500">Loading insights...</p>
+        <p className="text-sm text-neutral-500">Loading...</p>
       </div>
     )
   }
@@ -127,197 +183,236 @@ export function InsightsPage() {
   if (!insights) {
     return (
       <div className="flex h-full items-center justify-center" role="alert">
-        <p className="text-sm text-neutral-600">Failed to load insights.</p>
+        <p className="text-sm text-neutral-500">Could not load insights.</p>
       </div>
     )
   }
 
+  const isEmpty = insights.totalEntries === 0
+
+  const topGroups = [
+    { key: 'people', title: 'People', dot: TYPE_DOT.Person, items: insights.topPeople },
+    { key: 'projects', title: 'Projects', dot: TYPE_DOT.Project, items: insights.topProjects },
+    { key: 'places', title: 'Places', dot: TYPE_DOT.Place, items: insights.topPlaces },
+    { key: 'ideas', title: 'Ideas', dot: TYPE_DOT.Idea, items: insights.topIdeas },
+    { key: 'topics', title: 'Topics', dot: TYPE_DOT.Topic, items: insights.topTopics },
+  ].filter((g) => g.items.length > 0)
+
+  const monthLabelMap = new Map(monthLabels.map((m) => [m.weekIdx, m.label]))
+
   return (
-    <div className="mx-auto h-full max-w-4xl overflow-y-auto px-6 py-8 animate-fade-in">
-      <div className="mb-8">
-        <h1 className="text-2xl font-semibold tracking-tight text-neutral-100">
-          Memory Insights
-        </h1>
-        <p className="mt-1 text-sm text-neutral-600">
-          Statistics and trends across your journal.
-        </p>
-      </div>
-
-      <section className="mb-8">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-          Activity Overview
-        </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <StatCard label="Total Entries" value={insights.totalEntries} />
-          <StatCard label="Total Entities" value={insights.totalEntities} />
-          <StatCard label="Relationships" value={insights.totalRelationships} />
-          <StatCard label="Days Written" value={insights.daysWritten} />
-          <StatCard label="Current Streak" value={formatStreak(insights.currentStreak)} />
-          <StatCard label="Longest Streak" value={formatStreak(insights.longestStreak)} />
+    <div className="mx-auto h-full w-full max-w-4xl overflow-y-auto px-6 py-8">
+      <div className="space-y-8 pb-8">
+        {/* Header */}
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-neutral-100">
+            Memory Insights
+          </h1>
+          <p className="mt-1 text-sm text-neutral-500">
+            Patterns from your journal.
+          </p>
         </div>
-      </section>
 
-      <div className="mb-8 grid grid-cols-1 gap-8 sm:grid-cols-2">
-        {insights.topPeople.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-              Top People
-            </h2>
-            <div className="space-y-1">
-              {insights.topPeople.map((item) => (
-                <EntityCard key={item.id} item={item} onClick={handleEntityClick} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {insights.topPlaces.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-              Top Places
-            </h2>
-            <div className="space-y-1">
-              {insights.topPlaces.map((item) => (
-                <EntityCard key={item.id} item={item} onClick={handleEntityClick} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {insights.topProjects.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-              Top Projects
-            </h2>
-            <div className="space-y-1">
-              {insights.topProjects.map((item) => (
-                <EntityCard key={item.id} item={item} onClick={handleEntityClick} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {insights.topIdeas.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-              Top Ideas
-            </h2>
-            <div className="space-y-1">
-              {insights.topIdeas.map((item) => (
-                <EntityCard key={item.id} item={item} onClick={handleEntityClick} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {insights.topTopics.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-              Frequently Mentioned Topics
-            </h2>
-            <div className="space-y-1">
-              {insights.topTopics.map((item) => (
-                <EntityCard key={item.id} item={item} onClick={handleEntityClick} />
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
-
-      <section className="mb-8">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-          Writing Activity (Last 12 Months)
-        </h2>
-        <div className="overflow-x-auto rounded-lg border border-neutral-800 bg-neutral-900/50 p-4">
-          <div className="flex gap-1">
-            {weeks.map((week, wi) => (
-              <div key={wi} className="flex flex-col gap-1">
-                {week.map((day) => (
-                  <div
-                    key={day.date}
-                    className={`h-3 w-3 rounded-sm ${heatmapOpacity(day.count)}`}
-                    title={`${formatDate(day.date)}: ${day.count} entr${day.count === 1 ? 'y' : 'ies'}`}
-                  />
-                ))}
-              </div>
-            ))}
+        {isEmpty ? (
+          <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-neutral-800/80">
+            <p className="text-sm text-neutral-500">
+              Write a few entries and patterns will show up here.
+            </p>
           </div>
-        </div>
-      </section>
+        ) : (
+          <>
+            {/* Top summary strip */}
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                  Entries
+                </div>
+                <div className="mt-1.5 text-2xl font-semibold tabular-nums text-neutral-100">
+                  {insights.totalEntries}
+                </div>
+                <div className="mt-1 text-xs tabular-nums text-neutral-500">
+                  Avg {Math.round(insights.avgWordsPerEntry)} words
+                </div>
+              </div>
 
-      {insights.recentEntries.length > 0 && (
-        <section className="mb-8">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            Recent Activity
-          </h2>
-          <div className="space-y-1">
-            {insights.recentEntries.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                onClick={() => handleEntryClick(entry.date)}
-                className="flex w-full flex-col gap-0.5 rounded-lg border border-neutral-800 bg-neutral-900/50 px-4 py-3 text-left text-sm transition-colors hover:border-neutral-700 hover:bg-neutral-800/30"
-              >
-                <span className="font-medium text-neutral-200">
-                  {shortDate(entry.date)}
+              <div className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                  Days written
+                </div>
+                <div className="mt-1.5 text-2xl font-semibold tabular-nums text-neutral-100">
+                  {insights.daysWritten}
+                </div>
+                <div className="mt-1 text-xs tabular-nums text-neutral-500">
+                  {activeDaysLastYear} in the past year
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                  Current streak
+                </div>
+                <div className="mt-1.5 text-2xl font-semibold tabular-nums text-neutral-100">
+                  {insights.currentStreak}
+                  <span className="ml-1 text-sm font-normal text-neutral-500">
+                    {insights.currentStreak === 1 ? 'day' : 'days'}
+                  </span>
+                </div>
+                <div className="mt-1 text-xs tabular-nums text-neutral-500">
+                  Best: {plural(insights.longestStreak, 'day', 'days')}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                  Connections
+                </div>
+                <div className="mt-1.5 text-2xl font-semibold tabular-nums text-neutral-100">
+                  {insights.totalRelationships}
+                </div>
+                <div className="mt-1 text-xs tabular-nums text-neutral-500">
+                  {plural(insights.totalEntities, 'item', 'items')} in Memory
+                </div>
+              </div>
+            </section>
+
+            {/* Writing activity heatmap */}
+            <section className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-xs font-medium uppercase tracking-wider text-neutral-400">
+                  Writing activity
+                </h2>
+                <span className="text-xs tabular-nums text-neutral-500">
+                  {plural(activeDaysLastYear, 'active day', 'active days')} in the last 12 months
                 </span>
-                {entry.title && (
-                  <span className="text-xs text-neutral-500">{entry.title}</span>
+              </div>
+
+              <div className="overflow-x-auto pb-1">
+                <div className="inline-flex gap-1">
+                  {weeks.map((week, wi) => (
+                    <div key={wi} className="flex flex-col gap-1">
+                      <div className="h-3.5 text-[10px] leading-none text-neutral-600">
+                        {monthLabelMap.get(wi) ?? ''}
+                      </div>
+                      {week.map((day) => (
+                        <div
+                          key={day.date}
+                          className={`h-3 w-3 rounded-[3px] ${cellColor(day.count)}`}
+                          title={`${formatDate(day.date)}: ${plural(day.count, 'entry', 'entries')}`}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-neutral-600">
+                <span>Less</span>
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-neutral-800/70" />
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-primary-500/35" />
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-primary-500/65" />
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-primary-400" />
+                <span>More</span>
+              </div>
+            </section>
+
+            {/* Most frequent entities grouped cleanly */}
+            {topGroups.length > 0 && (
+              <section className="space-y-3">
+                <h2 className="text-xs font-medium uppercase tracking-wider text-neutral-500">
+                  Most mentioned
+                </h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {topGroups.map((group) => (
+                    <TopGroup
+                      key={group.key}
+                      title={group.title}
+                      dotClass={group.dot}
+                      items={group.items}
+                      onSelect={handleEntityClick}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Frequent pairs + Recent entries */}
+            {(insights.topRelationships.length > 0 || insights.recentEntries.length > 0) && (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {insights.topRelationships.length > 0 && (
+                  <section className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+                    <h2 className="mb-3 text-xs font-medium uppercase tracking-wider text-neutral-400">
+                      Often mentioned together
+                    </h2>
+                    <div className="divide-y divide-neutral-800/70">
+                      {insights.topRelationships.slice(0, 8).map((rel, i) => (
+                        <div
+                          key={`${rel.entityAId}-${rel.entityBId}-${i}`}
+                          className="flex items-center gap-2 py-2.5 text-sm first:pt-1 last:pb-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleEntityClick(rel.entityAId)}
+                            className="inline-flex min-w-0 items-center gap-1.5 truncate text-neutral-200 transition-colors hover:text-white"
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${TYPE_DOT[rel.entityAType] ?? 'bg-neutral-500'}`}
+                            />
+                            <span className="truncate">{rel.entityAValue}</span>
+                          </button>
+                          <span className="shrink-0 text-xs text-neutral-600">+</span>
+                          <button
+                            type="button"
+                            onClick={() => handleEntityClick(rel.entityBId)}
+                            className="inline-flex min-w-0 items-center gap-1.5 truncate text-neutral-200 transition-colors hover:text-white"
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${TYPE_DOT[rel.entityBType] ?? 'bg-neutral-500'}`}
+                            />
+                            <span className="truncate">{rel.entityBValue}</span>
+                          </button>
+                          <span className="ml-auto shrink-0 text-xs tabular-nums text-neutral-500">
+                            {plural(rel.weight, 'entry', 'entries')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 )}
-                <span className="line-clamp-1 text-xs text-neutral-600">
-                  {entry.preview}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
-      {insights.topRelationships.length > 0 && (
-        <section className="mb-8">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            Relationship Highlights
-          </h2>
-          <div className="space-y-1">
-            {insights.topRelationships.map((rel, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/50 px-4 py-3 text-sm"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleRelationshipEntityClick(rel.entityAId)}
-                  className="text-neutral-200 transition-colors hover:text-primary-400"
-                >
-                  {rel.entityAValue}
-                </button>
-                <span className="text-neutral-600">↔</span>
-                <button
-                  type="button"
-                  onClick={() => handleRelationshipEntityClick(rel.entityBId)}
-                  className="text-neutral-200 transition-colors hover:text-primary-400"
-                >
-                  {rel.entityBValue}
-                </button>
-                <span className="ml-auto text-xs text-neutral-500">
-                  {rel.weight}
-                </span>
+                {insights.recentEntries.length > 0 && (
+                  <section className="rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-4">
+                    <h2 className="mb-3 text-xs font-medium uppercase tracking-wider text-neutral-400">
+                      Recent entries
+                    </h2>
+                    <div className="divide-y divide-neutral-800/70">
+                      {insights.recentEntries.slice(0, 6).map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => handleEntryClick(entry.date)}
+                          className="group flex w-full flex-col gap-0.5 py-2.5 text-left first:pt-1 last:pb-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-neutral-300 group-hover:text-white">
+                              {shortDate(entry.date)}
+                            </span>
+                            <span className="text-[11px] text-neutral-600 group-hover:text-neutral-400">
+                              Open →
+                            </span>
+                          </div>
+                          <span className="line-clamp-1 text-xs text-neutral-500 group-hover:text-neutral-400">
+                            {entry.preview || entry.title || 'Empty entry'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="mb-8">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-          Quick Statistics
-        </h2>
-        <div className="grid grid-cols-3 gap-3">
-          <StatCard label="Avg Words / Entry" value={insights.avgWordsPerEntry.toFixed(1)} />
-          <StatCard label="Avg Entities / Entry" value={insights.avgEntitiesPerEntry.toFixed(1)} />
-          <StatCard label="Avg Relationships / Entry" value={insights.avgRelationshipsPerEntry.toFixed(1)} />
-        </div>
-      </section>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

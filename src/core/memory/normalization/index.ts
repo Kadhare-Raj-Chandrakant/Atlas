@@ -1,8 +1,15 @@
 export function stripHtml(html: string): string {
   if (typeof document === 'undefined') return ''
+  const withBreaks = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<hr\s*\/?>/gi, '\n\n')
   const div = document.createElement('div')
-  div.innerHTML = html
-  return div.textContent ?? ''
+  div.innerHTML = withBreaks
+  return (div.textContent ?? '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 export function normalize(value: string): string {
@@ -33,6 +40,12 @@ const STOP_WORDS = new Set([
   'only', 'own', 'same', 'too', 'very', 'into', 'through', 'during',
   'before', 'after', 'above', 'below', 'between', 'am', 'im', 'ill',
   'ive', 'id', 'lets',
+  'hello', 'hey', 'hi', 'bye', 'goodbye', 'thanks', 'thank', 'okay', 'ok',
+  'yes', 'yeah', 'yep', 'nope', 'sure', 'test', 'testing', 'today', 'tomorrow',
+  'yesterday', 'morning', 'afternoon', 'evening', 'night', 'went', 'came',
+  'made', 'got', 'took', 'said', 'told', 'asked', 'called', 'tried', 'like',
+  'really', 'actually', 'almost', 'around', 'already', 'always', 'still',
+  'well', 'good', 'great', 'nice', 'bad', 'fine', 'thing', 'things', 'time',
 ])
 
 export function isStopWord(word: string): boolean {

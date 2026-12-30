@@ -154,3 +154,12 @@ pub fn list_entity_aliases(state: State<Database>) -> Result<Vec<EntityAlias>, S
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     crate::repositories::list_entity_aliases(&conn).map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn get_entity_card(
+    state: State<Database>,
+    entity_id: String,
+) -> Result<Option<EntityCard>, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    crate::repositories::build_entity_card(&conn, &entity_id).map_err(|e| e.to_string())
+}

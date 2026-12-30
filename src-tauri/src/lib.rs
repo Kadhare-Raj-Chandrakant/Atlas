@@ -37,6 +37,7 @@ pub fn run() {
             commands::get_matching_entity_cards,
             commands::add_entity_alias,
             commands::list_entity_aliases,
+            commands::get_entity_card,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

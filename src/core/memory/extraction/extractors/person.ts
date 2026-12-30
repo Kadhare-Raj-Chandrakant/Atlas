@@ -14,12 +14,26 @@ const CONTEXT_PATTERNS = [
   /\b(helped|asked|told|gave|showed|invited|thanked|contacted)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/gi,
 ]
 
+function isProperCapitalizedName(name: string): boolean {
+  const parts = name.trim().split(/\s+/)
+  if (parts.length === 0 || parts.length > 2) return false
+  return parts.every(
+    (p) =>
+      p.length >= 2 &&
+      /^[A-Z][a-z]+$/.test(p) &&
+      !isStopWord(p) &&
+      EXCLUDE_PATTERNS.every((re) => !re.test(p)),
+  )
+}
+
 function isLikelyPerson(word: string): boolean {
-  if (word.length < 2) return false
-  if (word[0] !== word[0].toUpperCase()) return false
-  if (/[a-z]/.test(word) && word === word.toUpperCase()) return false
+  const clean = word.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
+  if (clean.length < 2) return false
+  if (word.includes("'") || word.includes('\u2019')) return false
+  if (!/^[A-Z][a-z]+$/.test(clean)) return false
+  if (isStopWord(clean)) return false
   for (const pattern of EXCLUDE_PATTERNS) {
-    if (pattern.test(word)) return false
+    if (pattern.test(clean)) return false
   }
   return true
 }
@@ -36,7 +50,8 @@ export const personExtractor: Extractor = {
       const regex = new RegExp(pattern.source, 'gi')
       while ((match = regex.exec(text)) !== null) {
         const name = match[2].trim()
-        if (name) contextMatches.add(name)
+        // Reject lowercase/non-name captures introduced by the /i flag on CONTEXT_PATTERNS.
+        if (name && isProperCapitalizedName(name)) contextMatches.add(name)
       }
     }
 

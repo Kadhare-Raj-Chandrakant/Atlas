@@ -15,20 +15,20 @@ import {
 import type { RelatedEntitiesResponse, RelatedEntity, GlobalGraphResponse } from '../types'
 
 const ENTITY_COLORS: Record<string, string> = {
-  Person: '#60a5fa',
+  Person: '#38bdf8',
   Place: '#34d399',
   Project: '#a78bfa',
   Idea: '#fbbf24',
-  Task: '#fb923c',
-  Topic: '#f472b6',
-  Date: '#2dd4bf',
+  Task: '#fb7185',
+  Topic: '#2dd4bf',
+  Date: '#737373',
 }
 
-const RADIUS_RANGE = [18, 48]
-const WEIGHT_RANGE = [1.5, 7]
+const RADIUS_RANGE = [8, 20]
+const WEIGHT_RANGE = [1, 3.5]
 const MAX_NODES = 1000
-const LABEL_ZOOM = 0.8
-const DIM = 0.18
+const LABEL_ZOOM = 0.35
+const DIM = 0.12
 const FADE_MS = 350
 
 function mapRange(value: number, min: number, max: number, outMin: number, outMax: number): number {
@@ -92,8 +92,10 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
 
   const transform = transformState
   const [hoverId, setHoverId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(data?.center?.id ?? null)
   const [tooltip, setTooltip] = useState<{ x: number; y: number; entity: RelatedEntity } | null>(null)
   const [version, setVersion] = useState(0)
+  const didAutoFitRef = useRef(false)
 
   const dimsRef = useRef({ w: 800, h: 600 })
 
@@ -177,6 +179,18 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
         n.confidence = e.confidence
         n.relationshipCount = e.relationshipCount
         n.radius = radius
+      }
+    }
+
+    // Rebuild cleanly when global filter toggles hide/show entity types.
+    if (globalData) {
+      const nextIds = new Set(globalData.nodes.map((n) => n.id))
+      for (const id of [...nodesRef.current.keys()]) {
+        if (!nextIds.has(id)) nodesRef.current.delete(id)
+      }
+      const nextLinkKeys = new Set(globalData.links.map((l) => linkKey(l.source, l.target)))
+      for (const k of [...linksRef.current.keys()]) {
+        if (!nextLinkKeys.has(k)) linksRef.current.delete(k)
       }
     }
 
@@ -302,7 +316,7 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, globalData])
 
-  // ---- Click (single = re-center, double = open detail) ----
+  // ---- Click (single = focus & inspect connections, double = open profile) ----
   const handleNodeClick = useCallback(
     (entityId: string) => {
       if (clickTimerRef.current) {
@@ -318,12 +332,20 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
       clickTimerRef.current = setTimeout(() => {
         clickTimerRef.current = null
         if (pendingRef.current) {
-          onNodeClick(pendingRef.current)
+          const id = pendingRef.current
           pendingRef.current = null
+          // Focus in place inside the global graph so context stays clear;
+          // in neighborhood mode, re-center on the clicked node.
+          if (globalData) {
+            setSelectedId((prev) => (prev === id ? null : id))
+            focusRef.current = id
+          } else {
+            onNodeClick(id)
+          }
         }
-      }, 300)
+      }, 220)
     },
-    [onNodeClick, onNodeDoubleClick],
+    [globalData, onNodeClick, onNodeDoubleClick],
   )
 
   // ---- Animation & Transition Utilities ----
@@ -417,11 +439,50 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
     zoomAt(factor)
   }, [zoomAt])
 
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault()
-    const factor = e.deltaY > 0 ? 0.86 : 1.16
-    zoomAt(factor, e.clientX, e.clientY)
-  }, [zoomAt])
+  // Auto-fit once shortly after the graph first loads so it opens centered and readable.
+  useEffect(() => {
+    if (didAutoFitRef.current) return
+    const timer = setTimeout(() => {
+      if (nodesRef.current.size > 0 && !didAutoFitRef.current) {
+        didAutoFitRef.current = true
+        fitGraph()
+      }
+    }, 320)
+    return () => clearTimeout(timer)
+  }, [data, globalData, fitGraph])
+
+  // Native non-passive wheel listener so trackpad pinch-to-zoom & wheel zoom work in WebView2/browsers.
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      cancelAnimation()
+
+      const rect = el.getBoundingClientRect()
+      const cx = e.clientX - rect.left
+      const cy = e.clientY - rect.top
+      const t = transformRef.current
+
+      // Trackpad pinch sets ctrlKey; mouse wheel usually has large integer deltaY and deltaX === 0.
+      const isPinch = e.ctrlKey || e.metaKey
+      const isTwoFingerPan = !isPinch && (Math.abs(e.deltaX) > 0 || (e.deltaMode === 0 && Math.abs(e.deltaY) < 40))
+
+      if (isTwoFingerPan) {
+        setTransform({ x: t.x - e.deltaX, y: t.y - e.deltaY, k: t.k })
+        return
+      }
+
+      const sensitivity = isPinch ? 0.012 : e.deltaMode === 1 ? 0.08 : 0.0022
+      const factor = Math.exp(-e.deltaY * sensitivity)
+      const k = Math.max(0.18, Math.min(t.k * factor, 4))
+      const x = cx - (cx - t.x) * (k / t.k)
+      const y = cy - (cy - t.y) * (k / t.k)
+      setTransform({ x, y, k })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [cancelAnimation, setTransform])
 
   // ---- Pan ----
   const handleMouseDown = useCallback(
@@ -429,6 +490,7 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
       const target = e.target as Element
       if (target.closest('[role="button"]') || target.closest('button')) return
       cancelAnimation()
+      if (globalData) setSelectedId(null)
       setIsDragging(true)
       const startX = e.clientX
       const startY = e.clientY
@@ -549,62 +611,164 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version])
 
-  const activeId = hoverId ?? focusRef.current
-  const activeNeighbors = adjacency.get(activeId) ?? new Set<string>()
+  const focusedId = hoverId ?? selectedId ?? (globalData ? null : focusRef.current)
+  const activeNeighbors = focusedId ? (adjacency.get(focusedId) ?? new Set<string>()) : new Set<string>()
 
   const isVisible = (id: string) => {
-    if (hoverId !== null) return id === hoverId || activeNeighbors.has(id)
-    if (globalData) return true
-    return id === activeId || activeNeighbors.has(id)
+    if (!focusedId) return true
+    return id === focusedId || activeNeighbors.has(id)
   }
+
+  const selectedNode = useMemo(() => {
+    if (!selectedId || !globalData) return null
+    const node = nodes.find((n) => n.id === selectedId)
+    if (!node) return null
+    const connected = links
+      .map((l) => {
+        const a = nodeId(l.source)
+        const b = nodeId(l.target)
+        if (a !== selectedId && b !== selectedId) return null
+        const otherId = a === selectedId ? b : a
+        const other = nodes.find((n) => n.id === otherId)
+        if (!other) return null
+        return { id: other.id, value: other.value, entityType: other.entityType, weight: l.weight }
+      })
+      .filter((x): x is { id: string; value: string; entityType: string; weight: number } => x !== null)
+      .sort((a, b) => b.weight - a.weight)
+    return { node, connected }
+  }, [selectedId, globalData, nodes, links])
 
   const maxWeight = Math.max(...links.map((l) => l.weight), 1)
   const minWeight = Math.min(...links.map((l) => l.weight), 1)
 
   return (
-    <div ref={wrapRef} className="flex flex-1 h-full w-full relative overflow-hidden">
-      {/* Node Count Indicator at Bottom-Left */}
-      <div className="absolute bottom-6 left-6 z-20 flex items-center gap-2 rounded-full border border-neutral-800/80 bg-neutral-900/85 px-3.5 py-1.5 text-xs font-medium text-neutral-400 shadow-xl backdrop-blur-md">
-        <span className="h-2 w-2 rounded-full bg-primary-500 animate-pulse" />
-        <span>{nodes.length} {nodes.length === 1 ? 'dot' : 'dots'} connected</span>
+    <div ref={wrapRef} className="flex flex-1 h-full w-full relative overflow-hidden" style={{ touchAction: 'none' }}>
+      {/* Quiet status count + gesture hint at bottom-left */}
+      <div className="absolute bottom-5 left-5 z-20 flex items-center gap-2.5 rounded-lg border border-neutral-800 bg-neutral-900/90 px-3 py-1.5 text-xs tabular-nums text-neutral-400">
+        <span>{nodes.length} {nodes.length === 1 ? 'item' : 'items'}</span>
+        <span className="text-neutral-700">·</span>
+        <span>{links.length} {links.length === 1 ? 'link' : 'links'}</span>
+        <span className="hidden text-neutral-700 sm:inline">·</span>
+        <span className="hidden text-[11px] text-neutral-500 sm:inline">Pinch/wheel to zoom · Drag to pan</span>
       </div>
 
-      {/* Obsidian-Style Zoom & Navigation Dock at Bottom-Right */}
-      <div className="absolute bottom-6 right-6 z-20 flex items-center gap-1.5 rounded-2xl border border-neutral-800/80 bg-neutral-900/90 p-2 shadow-2xl backdrop-blur-md">
-        <button
-          type="button"
-          onClick={() => zoomBy(1.35)}
-          title="Zoom In"
-          aria-label="Zoom In"
-          className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-800/60 text-xl font-bold text-neutral-100 transition-all hover:bg-neutral-700 hover:text-white active:scale-95 shadow-sm"
-        >
-          +
-        </button>
+      {/* Selected item inspector card (explains WHY nodes are connected) */}
+      {selectedNode && (
+        <aside className="absolute right-5 top-5 z-20 w-64 rounded-xl border border-neutral-800 bg-neutral-900/95 p-4 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: colorFor(selectedNode.node.entityType) }}
+                />
+                <span className="truncate text-sm font-semibold text-neutral-100">
+                  {selectedNode.node.value}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-neutral-500">
+                {selectedNode.node.entityType} · {selectedNode.node.occurrenceCount === 1 ? '1 entry' : `${selectedNode.node.occurrenceCount} entries`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              aria-label="Close details"
+              className="rounded px-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+            >
+              ×
+            </button>
+          </div>
+
+          {selectedNode.connected.length > 0 ? (
+            <div className="mt-3 border-t border-neutral-800 pt-3">
+              <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+                Connected in shared entries
+              </div>
+              <div className="max-h-48 space-y-1 overflow-y-auto">
+                {selectedNode.connected.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(c.id)
+                      focusRef.current = c.id
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
+                  >
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: colorFor(c.entityType) }}
+                    />
+                    <span className="truncate">{c.value}</span>
+                    <span className="ml-auto shrink-0 tabular-nums text-[10px] text-neutral-500">
+                      {c.weight}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="mt-3 border-t border-neutral-800 pt-3 text-neutral-500">
+              No shared entries yet.
+            </p>
+          )}
+
+          <div className="mt-3 flex gap-2 border-t border-neutral-800 pt-3">
+            <button
+              type="button"
+              onClick={() => onNodeClick(selectedNode.node.id)}
+              className="flex-1 rounded-md border border-neutral-700 px-2.5 py-1.5 text-center font-medium text-neutral-200 transition-colors hover:bg-neutral-800"
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              onClick={() => onNodeDoubleClick(selectedNode.node.id)}
+              className="flex-1 rounded-md bg-primary-500/20 px-2.5 py-1.5 text-center font-medium text-primary-200 transition-colors hover:bg-primary-500/30"
+            >
+              Profile →
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Flat zoom & navigation dock at bottom-right */}
+      <div className="absolute bottom-5 right-5 z-20 flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/90 p-1">
         <button
           type="button"
           onClick={() => zoomBy(0.74)}
-          title="Zoom Out"
-          aria-label="Zoom Out"
-          className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-800/60 text-xl font-bold text-neutral-100 transition-all hover:bg-neutral-700 hover:text-white active:scale-95 shadow-sm"
+          title="Zoom out"
+          aria-label="Zoom out"
+          className="flex h-8 w-8 items-center justify-center rounded-md text-sm text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
         >
           −
         </button>
-        <div className="mx-1 h-6 w-px bg-neutral-800" />
+        <button
+          type="button"
+          onClick={() => zoomBy(1.35)}
+          title="Zoom in"
+          aria-label="Zoom in"
+          className="flex h-8 w-8 items-center justify-center rounded-md text-sm text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
+        >
+          +
+        </button>
+        <div className="mx-0.5 h-4 w-px bg-neutral-800" />
         <button
           type="button"
           onClick={fitGraph}
-          title="Fit Graph to Screen"
-          aria-label="Fit Graph to Screen"
-          className="rounded-xl px-3.5 py-2 text-xs font-semibold text-neutral-300 transition-all hover:bg-neutral-800 hover:text-white active:scale-95"
+          title="Fit graph to screen"
+          aria-label="Fit graph to screen"
+          className="rounded-md px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
         >
           Fit
         </button>
         <button
           type="button"
           onClick={resetView}
-          title="Reset Center"
-          aria-label="Reset Center"
-          className="rounded-xl px-3.5 py-2 text-xs font-semibold text-neutral-300 transition-all hover:bg-neutral-800 hover:text-white active:scale-95"
+          title="Reset center"
+          aria-label="Reset center"
+          className="rounded-md px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
         >
           Reset
         </button>
@@ -613,22 +777,24 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
       {tooltip && (
         <div
           role="tooltip"
-          className="pointer-events-none absolute z-50 w-60 rounded-xl border border-white/15 bg-neutral-950/70 p-3.5 text-xs shadow-[0_16px_40px_rgba(0,0,0,0.85)] backdrop-blur-xl ring-1 ring-white/15"
+          className="pointer-events-none absolute z-50 w-52 rounded-lg border border-neutral-700/80 bg-neutral-900/95 p-3 text-xs"
           style={{ left: tooltip.x, top: tooltip.y }}
         >
-          <div className="mb-2.5 flex items-center gap-2.5 border-b border-white/10 pb-2">
+          <div className="mb-2 flex items-center gap-2 border-b border-neutral-800 pb-2">
             <span
-              className="inline-block h-3 w-3 shrink-0 rounded-full shadow-sm ring-1 ring-white/20"
+              className="inline-block h-2 w-2 shrink-0 rounded-full"
               style={{ backgroundColor: colorFor(tooltip.entity.entityType) }}
             />
-            <span className="text-sm font-bold tracking-tight text-white">{tooltip.entity.value}</span>
+            <span className="truncate font-medium text-neutral-100">{tooltip.entity.value}</span>
           </div>
-          <dl className="space-y-1 text-neutral-300">
+          <dl className="space-y-1">
             <Row label="Type" value={tooltip.entity.entityType} />
-            <Row label="Occurrences" value={String(tooltip.entity.occurrenceCount)} />
-            <Row label="Relationships" value={String(tooltip.entity.relationshipCount)} />
-            <Row label="Confidence" value={`${Math.round(tooltip.entity.confidence * 100)}%`} />
+            <Row label="Mentions" value={tooltip.entity.occurrenceCount === 1 ? '1 entry' : `${tooltip.entity.occurrenceCount} entries`} />
+            <Row label="Linked" value={String(tooltip.entity.relationshipCount)} />
           </dl>
+          <p className="mt-2 border-t border-neutral-800 pt-1.5 text-[10px] text-neutral-500">
+            Click to focus · Double-click for profile
+          </p>
         </div>
       )}
 
@@ -637,7 +803,6 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
         className={`h-full w-full ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         role="img"
         aria-label={data?.center ? `Knowledge graph centered on ${data.center.value} with ${data.related.length} related entities` : globalData ? `Global Knowledge Graph with ${globalData.nodes.length} entities` : 'Knowledge graph'}
-        onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
@@ -648,29 +813,51 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
             const a = nodesRef.current.get(nodeId(link.source)) ?? removingNodesRef.current.get(nodeId(link.source))
             const b = nodesRef.current.get(nodeId(link.target)) ?? removingNodesRef.current.get(nodeId(link.target))
             if (!a || !b) return null
-            const visible = isVisible(nodeId(link.source)) && isVisible(nodeId(link.target))
+            const aId = nodeId(link.source)
+            const bId = nodeId(link.target)
+            const visible = isVisible(aId) && isVisible(bId)
+            const isHighlighted = !!focusedId && (aId === focusedId || bId === focusedId)
             const thickness = mapRange(link.weight, minWeight, maxWeight, WEIGHT_RANGE[0], WEIGHT_RANGE[1])
+            const midX = ((a.x ?? 0) + (b.x ?? 0)) / 2
+            const midY = ((a.y ?? 0) + (b.y ?? 0)) / 2
             return (
-              <line
-                key={`link-${i}`}
-                x1={a.x ?? 0}
-                y1={a.y ?? 0}
-                x2={b.x ?? 0}
-                y2={b.y ?? 0}
-                stroke="#525252"
-                strokeWidth={thickness}
-                strokeOpacity={link.opacity * (visible ? 0.55 : DIM * 0.6)}
-                className={link.justAdded ? 'graph-edge--new' : 'transition-[stroke-opacity] duration-300'}
-              />
+              <g key={`link-${i}`}>
+                <line
+                  x1={a.x ?? 0}
+                  y1={a.y ?? 0}
+                  x2={b.x ?? 0}
+                  y2={b.y ?? 0}
+                  stroke={isHighlighted ? '#818cf8' : '#525252'}
+                  strokeWidth={isHighlighted ? Math.max(thickness, 1.8) : thickness}
+                  strokeOpacity={link.opacity * (isHighlighted ? 0.85 : visible ? 0.45 : DIM * 0.5)}
+                  className={link.justAdded ? 'graph-edge--new' : 'transition-[stroke-opacity,stroke] duration-200'}
+                />
+                {isHighlighted && link.weight > 0 && (
+                  <text
+                    x={midX}
+                    y={midY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={10}
+                    fill="#c7d2fe"
+                    stroke="#0a0a0a"
+                    strokeWidth={3}
+                    paintOrder="stroke"
+                    className="pointer-events-none select-none"
+                  >
+                    {link.weight}
+                  </text>
+                )}
+              </g>
             )
           })}
 
           {nodes.map((node) => {
-            const isCenter = node.id === focusRef.current
+            const isCenter = node.id === (selectedId ?? focusRef.current)
             const visible = isVisible(node.id)
             const opacity = node.opacity * (visible ? 1 : DIM)
-            const showLabel = transform.k >= LABEL_ZOOM || isCenter
-            const highlight = hoverId === node.id || (hoverId !== null && activeNeighbors.has(node.id))
+            const showLabel = transform.k >= LABEL_ZOOM || isCenter || visible
+            const highlight = hoverId === node.id || selectedId === node.id || (!!focusedId && activeNeighbors.has(node.id))
             return (
               <g
                 key={node.id}
@@ -678,37 +865,43 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
                 tabIndex={0}
                 role="button"
                 aria-label={`${node.value}, ${node.entityType}, ${node.occurrenceCount} occurrences. Press Enter to focus, double-click for details.`}
-                style={{ cursor: 'pointer', opacity, transition: 'opacity 300ms ease' }}
+                style={{ cursor: 'pointer', opacity, transition: 'opacity 250ms ease' }}
                 onClick={() => handleNodeClick(node.id)}
                 onMouseEnter={(e) => {
                   setHoverId(node.id)
-                  showTooltip(
-                    {
-                      id: node.id,
-                      entityType: node.entityType,
-                      value: node.value,
-                      occurrenceCount: node.occurrenceCount,
-                      confidence: node.confidence,
-                      relationshipCount: node.relationshipCount,
-                      relationshipWeight: 0,
-                    },
-                    e.clientX,
-                    e.clientY,
-                  )
+                  if (!selectedId) {
+                    showTooltip(
+                      {
+                        id: node.id,
+                        entityType: node.entityType,
+                        value: node.value,
+                        occurrenceCount: node.occurrenceCount,
+                        confidence: node.confidence,
+                        relationshipCount: node.relationshipCount,
+                        relationshipWeight: 0,
+                      },
+                      e.clientX,
+                      e.clientY,
+                    )
+                  }
                 }}
-                onMouseMove={(e) => showTooltip(
-                  {
-                    id: node.id,
-                    entityType: node.entityType,
-                    value: node.value,
-                    occurrenceCount: node.occurrenceCount,
-                    confidence: node.confidence,
-                    relationshipCount: node.relationshipCount,
-                    relationshipWeight: 0,
-                  },
-                  e.clientX,
-                  e.clientY,
-                )}
+                onMouseMove={(e) => {
+                  if (!selectedId) {
+                    showTooltip(
+                      {
+                        id: node.id,
+                        entityType: node.entityType,
+                        value: node.value,
+                        occurrenceCount: node.occurrenceCount,
+                        confidence: node.confidence,
+                        relationshipCount: node.relationshipCount,
+                        relationshipWeight: 0,
+                      },
+                      e.clientX,
+                      e.clientY,
+                    )
+                  }
+                }}
                 onMouseLeave={() => {
                   setHoverId(null)
                   hideTooltip()
@@ -743,17 +936,21 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
               >
                 <circle
                   r={node.radius}
-                  fill={isCenter ? colorFor(node.entityType) : `${colorFor(node.entityType)}66`}
-                  stroke={highlight ? '#ffffff' : colorFor(node.entityType)}
-                  strokeWidth={isCenter ? 3 : highlight ? 2.5 : 1.5}
+                  fill={isCenter ? colorFor(node.entityType) : `${colorFor(node.entityType)}73`}
+                  stroke={highlight ? '#e5e5e5' : colorFor(node.entityType)}
+                  strokeWidth={isCenter ? 2.5 : highlight ? 1.8 : 1.2}
                   className="transition-[stroke,stroke-width] duration-200"
                 />
                 {showLabel && (
                   <text
                     textAnchor="middle"
-                    dy={node.radius + 14}
-                    fill="#d4d4d4"
-                    fontSize={11}
+                    dy={node.radius + 13}
+                    fill={isCenter ? '#fafafa' : '#d4d4d4'}
+                    fontSize={isCenter ? 12 : 11}
+                    fontWeight={isCenter ? 600 : 400}
+                    stroke="#0a0a0a"
+                    strokeWidth={3}
+                    paintOrder="stroke"
                     className="pointer-events-none select-none"
                   >
                     {node.value}
@@ -771,9 +968,9 @@ export function GraphCanvas({ data, globalData, onNodeClick, onNodeDoubleClick }
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex justify-between gap-3 py-0.5 border-b border-white/10 last:border-0">
-      <dt className="text-neutral-300 font-medium">{label}</dt>
-      <dd className="text-white font-semibold">{value}</dd>
+    <div className="flex justify-between gap-3">
+      <dt className="text-neutral-500">{label}</dt>
+      <dd className="tabular-nums text-neutral-200">{value}</dd>
     </div>
   )
 }

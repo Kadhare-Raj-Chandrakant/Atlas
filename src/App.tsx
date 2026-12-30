@@ -14,7 +14,7 @@ import './features/editor/styles/editor.css'
 
 const topNavItems = [
   { id: 'today', icon: 'journal' as const, label: 'Today' },
-  { id: 'entities', icon: 'entity' as const, label: 'Entities' },
+  { id: 'entities', icon: 'entity' as const, label: 'Memory' },
   { id: 'global-graph', icon: 'graph' as const, label: 'Knowledge Graph' },
   { id: 'graph', icon: 'search' as const, label: 'Memory Explorer' },
   { id: 'insights', icon: 'chart' as const, label: 'Memory Insights' },
