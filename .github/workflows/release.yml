@@ -68,7 +68,16 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'Atlas v__VERSION__'
-          releaseBody: 'Download the installer for your operating system below. Journaling, Memory, Insights, Search, and Knowledge Graph work offline; install Ollama optionally for local AI chat.'
+          releaseBody: |
+            Download the installer for your operating system below.
+
+            **Highlights in Atlas v1.0.0**
+            - **Local-First Personal Memory:** Automatic entity extraction, SQLite FTS5 BM25 search, compact Entity Cards, permanent nicknames (`entity_aliases`), Memory Profiles, Insights heatmap, and force-directed Knowledge Graph.
+            - **Live Offline Voice Typing:** Real-time Whisper speech-to-text running 100% locally with voice activity detection, echo guard, and hands-free `"wait"` / `"no"` barge-in.
+            - **Handwriting & Aesthetic Book Pages:** 6 bundled offline cursive/handwriting styles with natural seeded variation, 3 reading fonts, font size/spacing/ink controls, and 7 book pages (Plain Dark, Ruled Notebook, Dot Grid, Graph Paper, Classic Diary, Vintage Dark, Cream Paper).
+            - **In-Page AI Companion & Faithful Polish:** One-click local Ollama setup, natural back-and-forth chat inside the book page, and zero-fiction `Polish Entry` formatting.
+
+            *(Journaling, Memory, Insights, Search, Handwriting, Book Pages, and Knowledge Graph all work 100% offline. Local AI and voice setup happen right inside the app with zero terminal commands.)*
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

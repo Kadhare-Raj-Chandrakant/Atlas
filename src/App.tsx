@@ -106,7 +106,7 @@ export function App() {
                     Atlas runs entirely locally with no cloud dependency.
                   </p>
                   <div className="mt-4 rounded-lg border border-neutral-800 bg-neutral-900/50 px-6 py-4 text-sm text-neutral-400">
-                    <p>Version: 0.1.0</p>
+                    <p>Version: 1.0.0</p>
                     <p className="mt-1">Database: SQLite (local)</p>
                     <p className="mt-1">All data stays on your device.</p>
                   </div>

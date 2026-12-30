@@ -1,6 +1,6 @@
 [package]
 name = "atlas"
-version = "0.1.0"
+version = "1.0.0"
 description = "Atlas - Write naturally. Atlas remembers everything else."
 authors = ["Atlas Team"]
 edition = "2021"

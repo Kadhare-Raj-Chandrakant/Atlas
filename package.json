@@ -1,7 +1,7 @@
 {
   "name": "atlas",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Write naturally. Atlas remembers everything else.",
   "type": "module",
   "scripts": {
