@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { Icon } from '../../../shared/ui'
 import { cn } from '../../../shared/utils/cn'
 import { useAIStore } from '../hooks/useAIStore'
 import { aiManager } from '../provider-manager'
+import { AISetupCard } from './AISetupCard'
 
 function StatusBadge() {
   const status = useAIStore((s) => s.status)
@@ -48,6 +49,7 @@ export function AISettings() {
   const setModel = useAIStore((s) => s.setModel)
   const refresh = useAIStore((s) => s.refresh)
   const init = useAIStore((s) => s.init)
+  const [showDownloader, setShowDownloader] = useState(false)
 
   useEffect(() => {
     if (!initialized) void init()
@@ -117,38 +119,36 @@ export function AISettings() {
         </div>
 
         {available && models.length > 0 ? (
-          <select
-            value={model ?? ''}
-            onChange={(e) => void setModel(e.target.value)}
-            className="w-full rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-primary-600"
-          >
-            <option value="" disabled>
-              Select a model…
-            </option>
-            {models.map((m) => (
-              <option key={m.name} value={m.name}>
-                {m.name}
+          <div className="space-y-3">
+            <select
+              value={model ?? ''}
+              onChange={(e) => void setModel(e.target.value)}
+              className="w-full rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-primary-600"
+            >
+              <option value="" disabled>
+                Select a model…
               </option>
-            ))}
-          </select>
-        ) : (
-          <div className="rounded-lg border border-neutral-800 bg-neutral-900/50 px-4 py-3 text-sm text-neutral-400">
-            {!available ? (
-              <p>
-                Local AI not detected. Install{' '}
-                <span className="font-medium text-neutral-200">Ollama</span> to enable
-                intelligent conversations.
-              </p>
+              {models.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+
+            {showDownloader ? (
+              <AISetupCard compact onReady={() => setShowDownloader(false)} />
             ) : (
-              <p>
-                No models found. Install one in Ollama, e.g.{' '}
-                <code className="rounded bg-neutral-800 px-1.5 py-0.5 text-xs text-neutral-200">
-                  ollama pull llama3
-                </code>
-                , then press Refresh.
-              </p>
+              <button
+                type="button"
+                onClick={() => setShowDownloader(true)}
+                className="text-xs text-neutral-500 transition-colors hover:text-neutral-300"
+              >
+                + Download another model
+              </button>
             )}
           </div>
+        ) : (
+          <AISetupCard />
         )}
       </div>
 

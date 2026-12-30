@@ -21,6 +21,13 @@ export interface ChatMessage {
   content: string
 }
 
+export interface ModelPullProgress {
+  status: string
+  percent: number | null
+  completedBytes?: number
+  totalBytes?: number
+}
+
 export interface AIProvider {
   readonly id: ProviderId
   readonly name: string
@@ -45,4 +52,9 @@ export interface AIProvider {
   ): Promise<string>
   /** Silently preload the selected model into memory so the first reply is fast. */
   warmUp?(model?: string): Promise<void>
+  /** Download a model locally with live progress updates. */
+  pullModel?(
+    model: string,
+    onProgress: (progress: ModelPullProgress) => void,
+  ): Promise<void>
 }

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { invoke } from '@tauri-apps/api/core'
 import { aiManager } from '../provider-manager'
 import type { AIModel, AIStatus, ProviderId } from '../types'
 
@@ -100,7 +101,15 @@ export const useAIStore = create<AIState>((set, get) => ({
     set({ status: 'checking', providerId, providerName: provider.name })
 
     try {
-      const [available, models] = await Promise.all([provider.isAvailable(), provider.listModels()])
+      let [available, models] = await Promise.all([provider.isAvailable(), provider.listModels()])
+
+      // If Ollama is installed on the machine but not running yet, start it silently once.
+      if (!available && providerId === 'ollama') {
+        const started = await invoke<boolean>('start_ai_engine_if_installed').catch(() => false)
+        if (started) {
+          ;[available, models] = await Promise.all([provider.isAvailable(), provider.listModels()])
+        }
+      }
 
       let selected: string | null = model
       if (selected && !models.some((m) => m.name === selected)) {

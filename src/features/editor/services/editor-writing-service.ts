@@ -215,7 +215,7 @@ function insertText(editor: EditorInstance, text: string): void {
   }
 }
 
-/** Reveal every complete sentence currently buffered; keep any trailing fragment. */
+/** Reveal every complete sentence currently buffered; flush natural clauses early so replies feel instant. */
 function flushSentences(editor: EditorInstance): void {
   // A sentence ends with . ! or ? followed by whitespace or the end of the buffer.
   const sentenceRe = /[.!?](\s|$)/g
@@ -230,12 +230,36 @@ function flushSentences(editor: EditorInstance): void {
     return
   }
 
-  // No sentence end yet — but a paragraph break is also a complete thought, so
-  // reveal up to and including a newline rather than leaving the user waiting.
+  // No sentence end yet — reveal up to a newline immediately.
   const nl = buffer.lastIndexOf('\n')
   if (nl >= 0) {
     insertText(editor, buffer.slice(0, nl + 1))
     buffer = buffer.slice(nl + 1)
+    return
+  }
+
+  // Flush at a clause break (or word boundary) once enough text is ready so users
+  // don't stare at a blank reply while a local model finishes a long sentence.
+  if (buffer.length >= 28) {
+    const clauseRe = /[,;:]\s/g
+    let clauseEnd = -1
+    let cm: RegExpExecArray | null
+    while ((cm = clauseRe.exec(buffer)) !== null) {
+      clauseEnd = cm.index + cm[0].length
+    }
+    if (clauseEnd >= 20) {
+      insertText(editor, buffer.slice(0, clauseEnd))
+      buffer = buffer.slice(clauseEnd)
+      return
+    }
+  }
+
+  if (buffer.length >= 55) {
+    const space = buffer.lastIndexOf(' ')
+    if (space >= 30) {
+      insertText(editor, buffer.slice(0, space + 1))
+      buffer = buffer.slice(space + 1)
+    }
   }
 }
 

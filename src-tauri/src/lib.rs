@@ -38,6 +38,10 @@ pub fn run() {
             commands::add_entity_alias,
             commands::list_entity_aliases,
             commands::get_entity_card,
+            commands::start_ai_engine_if_installed,
+            commands::ensure_ai_engine,
+            commands::ollama_http,
+            commands::ollama_http_stream,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

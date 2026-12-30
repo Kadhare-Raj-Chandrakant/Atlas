@@ -26,6 +26,7 @@ import { ConversationEmptyState } from './ConversationMode'
 import { ConversationToggle } from './ConversationToggle'
 import { useCoWriterStore } from '../store'
 import { getConversationEditableFrom } from '../services/editor-writing-service'
+import { AISetupCard, useAIStore } from '@/features/ai'
 import { Icon } from '@/shared/ui'
 
 function createEntryForDate(dateStr: string): Entry {
@@ -77,6 +78,9 @@ export function TodayPage({ initialDate }: TodayPageProps) {
   const syncConversationSurface = useCoWriterStore((s) => s.syncConversationSurface)
   const respondToJournal = useCoWriterStore((s) => s.respondToJournal)
   const sendMessage = useCoWriterStore((s) => s.sendMessage)
+  const aiInitialized = useAIStore((s) => s.initialized)
+  const aiReady = useAIStore((s) => s.available)
+  const aiModel = useAIStore((s) => s.model)
   const prevModeRef = useRef(mode)
   const savedDraftHtmlRef = useRef('')
 
@@ -280,11 +284,23 @@ export function TodayPage({ initialDate }: TodayPageProps) {
               </div>
             )}
 
-            {mode === 'conversation' && messages.length === 0 && !journalPreview.trim() && !isWriting && !isProcessing && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <ConversationEmptyState />
+            {mode === 'conversation' && aiInitialized && (!aiReady || !aiModel) && (
+              <div className="mt-8 max-w-lg">
+                <AISetupCard compact />
               </div>
             )}
+
+            {mode === 'conversation' &&
+              aiReady &&
+              aiModel &&
+              messages.length === 0 &&
+              !journalPreview.trim() &&
+              !isWriting &&
+              !isProcessing && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <ConversationEmptyState />
+                </div>
+              )}
           </div>
         </div>
       </div>
