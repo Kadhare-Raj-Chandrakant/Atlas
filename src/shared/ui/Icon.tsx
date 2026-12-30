@@ -58,6 +58,27 @@ const icons = {
     viewBox: '0 0 24 24',
     paths: ['M6 18L18 6M6 6l12 12'],
   },
+  mic: {
+    viewBox: '0 0 24 24',
+    paths: [
+      'M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z',
+      'M19 10v2a7 7 0 01-14 0v-2',
+      'M12 19v3M8 22h8',
+    ],
+  },
+  stop: {
+    viewBox: '0 0 24 24',
+    paths: ['M6 6h12v12H6z'],
+  },
+  pen: {
+    viewBox: '0 0 24 24',
+    paths: [
+      'M12 19l7-7 3 3-7 7-3-3z',
+      'M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z',
+      'M2 2l7.586 7.586',
+      'M11 11a2 2 0 11-4 0 2 2 0 014 0z',
+    ],
+  },
 } as const
 
 export type IconName = keyof typeof icons

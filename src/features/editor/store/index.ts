@@ -28,6 +28,21 @@ const NO_AI_MESSAGE =
 const AFFIRMATIVE =
   /^(y|ya|yes|yep|yeah|yup|sure|ok|okay|please|go ahead|do it|sounds good|write it|write|let\u2019s do it|let's do it|go for it|absolutely|definitely)\b/i
 
+const WRITE_NOW_RE =
+  /^(?:please\s+)?(?:write\s+(?:it|this)(?:\s+(?:to|in|into)\s+(?:my\s+)?journal)?|save\s+(?:this|it)(?:\s+(?:to|in|into)\s+(?:my\s+)?journal)?|turn\s+(?:this|it)\s+into\s+(?:a\s+story|my\s+journal|an?\s+entry)|rewrite\s+(?:this|it)(?:\s+as\s+a\s+story)?|polish\s+(?:this|it)|finish\s+and\s+(?:write|save))[.!\s]*$/i
+
+const FINISH_CHAT_RE =
+  /^(?:bye|goodbye|good\s*night|see\s+you|that'?s\s+all(?:\s+for\s+(?:now|today))?|i'?m\s+done(?:\s+for\s+(?:now|today))?|wrap\s+(?:it\s+)?up)[.!,\s]*$/i
+
+const FINISH_WRITE_OFFER =
+  'Before you go \u2014 want me to rewrite everything you shared into a clean story in today\u2019s journal so not a single detail is missed?'
+
+let onJournalWrittenCb: ((html: string) => void) | null = null
+
+export function registerOnJournalWritten(cb: ((html: string) => void) | null): void {
+  onJournalWrittenCb = cb
+}
+
 let idCounter = 0
 function nextId(): string {
   idCounter++
@@ -78,8 +93,10 @@ function syncConversationToEditor(
   editor: EditorInstance,
   messages: CoWriterMessage[],
   journalPreview: string,
+  draftText = '',
 ): void {
-  const html = renderTurns(messages, journalPreview) + '<p class="convo-input"></p>'
+  const safeDraft = draftText ? escapeHtml(draftText).replace(/\n/g, '<br>') : ''
+  const html = renderTurns(messages, journalPreview) + `<p class="convo-input">${safeDraft}</p>`
   setConversationLocked(true)
   runProgrammaticEdit(() => {
     editor.commands.setContent(html, false)
@@ -98,6 +115,8 @@ interface CoWriterState {
   earlierContext: string
   isProcessing: boolean
   isWriting: boolean
+  isRewritingJournal: boolean
+  writeError: string | null
   awaitingConfirm: boolean
   hasWritten: boolean
   hasOfferedWrite: boolean
@@ -106,12 +125,21 @@ interface CoWriterState {
   exitConversation: () => void
   setJournalContext: (contextText: string, previewText: string, earlierText?: string) => void
   clearJournalContext: () => void
+  clearWriteError: () => void
   setEditor: (editor: EditorInstance | null) => void
   syncConversationSurface: () => void
   respondToJournal: () => Promise<void>
   sendMessage: (text: string) => Promise<void>
   startWriting: () => Promise<void>
   stopWriting: () => void
+  /** Immediately interrupt Atlas, remove its incomplete reply, and reopen the user's last sentence with the cursor at its last letter. */
+  reopenLastUserTurn: () => boolean
+}
+
+let lastAssistantFinishedAt = 0
+
+export function getLastAssistantFinishedAt(): number {
+  return lastAssistantFinishedAt
 }
 
 export const useCoWriterStore = create<CoWriterState>((set, get) => {
@@ -134,6 +162,8 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
     earlierContext: '',
     isProcessing: false,
     isWriting: false,
+    isRewritingJournal: false,
+    writeError: null,
     awaitingConfirm: false,
     hasWritten: false,
     hasOfferedWrite: false,
@@ -141,7 +171,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
 
     enterConversation: () => {
       setConversationLocked(true)
-      set({ mode: 'conversation' })
+      set({ mode: 'conversation', writeError: null })
     },
     exitConversation: () => {
       setConversationLocked(false)
@@ -152,6 +182,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       set({ journalContext: contextText, journalPreview: previewText, earlierContext: earlierText }),
 
     clearJournalContext: () => set({ journalContext: '', journalPreview: '', earlierContext: '' }),
+    clearWriteError: () => set({ writeError: null }),
 
     setEditor: (editor) => set({ editor }),
 
@@ -236,6 +267,7 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           syncConversationToEditor(editor, get().messages, get().journalPreview)
         }
         set({ isProcessing: false })
+      lastAssistantFinishedAt = Date.now()
         if (pendingAssistantId === assistantId) {
           pendingAssistantId = null
           pendingAssistant = ''
@@ -248,8 +280,10 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
       if (!trimmed || get().isProcessing || get().isWriting) return
 
       const history = get()
-        .messages.filter((m) => m.role === 'user' || m.role === 'assistant')
-        .slice(-12)
+        .messages.filter(
+          (m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0 && !m.isStreaming,
+        )
+        .slice(-16)
         .map((m) => ({ role: m.role, content: m.content }))
 
       appendMessage({ id: nextId(), role: 'user', content: trimmed })
@@ -265,6 +299,30 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           return
         }
         set({ awaitingConfirm: false })
+      }
+
+      // Explicit "write it" / "save to journal" / "rewrite this" command.
+      if (WRITE_NOW_RE.test(trimmed)) {
+        const hasSource =
+          Boolean(get().journalContext.trim()) ||
+          get().messages.some((m) => m.role === 'user' && m.content.trim().length > 0)
+        if (hasSource) {
+          await get().startWriting()
+          return
+        }
+      }
+
+      // Finishing cue ("bye", "goodnight", "that's all"): gently offer to rewrite
+      // every single detail from this session into today's journal before wrapping up.
+      if (FINISH_CHAT_RE.test(trimmed) && !get().hasWritten) {
+        const userCount = get().messages.filter((m) => m.role === 'user' && m.content.trim().length > 0).length
+        const hasSource = Boolean(get().journalContext.trim()) || userCount >= 2
+        if (hasSource) {
+          set({ awaitingConfirm: true, hasOfferedWrite: true })
+          appendAssistant(FINISH_WRITE_OFFER)
+          if (inline && editor) syncConversationToEditor(editor, get().messages, get().journalPreview)
+          return
+        }
       }
 
       if (!aiAvailable() || !useAIStore.getState().model) {
@@ -350,12 +408,14 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
           syncConversationToEditor(editor, get().messages, get().journalPreview)
         }
         set({ isProcessing: false })
+      lastAssistantFinishedAt = Date.now()
         pendingAssistantId = null
         pendingAssistant = ''
         return
       }
 
       set({ isProcessing: false })
+      lastAssistantFinishedAt = Date.now()
 
       // Offer to write once after substantial back-and-forth — never nag repeatedly.
       if (
@@ -378,63 +438,117 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
     startWriting: async () => {
       const editor = get().editor
       if (!editor) {
-        appendAssistant('Open today’s journal page first, and I’ll write there.')
-        set({ awaitingConfirm: false })
+        set({ awaitingConfirm: false, writeError: 'Open today\u2019s journal page first.' })
         return
       }
 
-      // When writing into the journal, return to the editor surface so the
-      // streaming text is visible to the user. Conversation history is kept.
-      if (get().mode === 'conversation') {
+      // Snapshot ALL session material BEFORE touching the editor — never drop a detail.
+      const fullHistory = get()
+        .messages.filter(
+          (m) =>
+            (m.role === 'user' || m.role === 'assistant') &&
+            m.content.trim().length > 0 &&
+            !m.isStreaming &&
+            m.content !== WRITE_OFFER &&
+            m.content !== FINISH_WRITE_OFFER,
+        )
+        .map((m) => ({ role: m.role, content: m.content }))
+      const rawSessionNotes = get().journalContext.trim()
+
+      if (fullHistory.length === 0 && !rawSessionNotes) {
+        set({
+          awaitingConfirm: false,
+          writeError: 'Share a few thoughts first, and I\u2019ll turn them into your journal story.',
+        })
+        return
+      }
+
+      if (!aiAvailable() || !useAIStore.getState().model) {
+        await useAIStore.getState().refresh()
+      }
+      if (!aiAvailable() || !useAIStore.getState().model) {
+        set({ awaitingConfirm: false, writeError: NO_AI_MESSAGE })
+        return
+      }
+
+      // Keep the conversation visible while the model starts crafting the story.
+      // Only switch to the clean main page and clear the raw draft once text arrives!
+      set({
+        awaitingConfirm: false,
+        isWriting: true,
+        isProcessing: true,
+        isRewritingJournal: true,
+        writeError: null,
+      })
+
+      let switchedToEditor = false
+      let inserted = 0
+      const openCleanEditor = () => {
+        if (switchedToEditor) return
+        switchedToEditor = true
         setConversationLocked(false)
         set({ mode: 'editor' })
+        runProgrammaticEdit(() => {
+          editor.commands.setContent('<p></p>', false)
+          editor.commands.focus('end')
+        })
+        // Never cancel live story writing just because the user scrolls or clicks
+        // on the book page — Esc or the Cancel button still stops cleanly.
+        beginWriting(editor, () => get().stopWriting(), {
+          interruptOnSelection: false,
+          appendAtEnd: true,
+        })
       }
-      if (!aiAvailable()) {
-        appendAssistant(NO_AI_MESSAGE)
-        set({ awaitingConfirm: false })
-        return
-      }
-
-      set({ awaitingConfirm: false, isWriting: true, isProcessing: true })
-      appendAssistant('Writing into your journal now\u2026 type or press Esc anytime to take over.')
-
-      const history = get()
-        .messages.filter((m) => m.role === 'user' || m.role === 'assistant')
-        .slice(-12)
-        .map((m) => ({ role: m.role, content: m.content }))
-
-      let inserted = 0
-      beginWriting(editor, () => get().stopWriting())
 
       try {
         const full = await generateJournalEntry({
-          history,
+          history: fullHistory,
+          journalContext: rawSessionNotes || undefined,
           onToken: (token) => {
             if (!get().isWriting) return
+            if (!switchedToEditor) openCleanEditor()
             appendChunk(editor, token)
             inserted += token.length
           },
         })
         if (get().isWriting && inserted === 0 && full) {
+          openCleanEditor()
           appendChunk(editor, full)
+          inserted = full.length
         }
-      } catch {
-        if (get().isWriting) {
-          finishWriting()
-          set({ isWriting: false, isProcessing: false, hasWritten: true })
-          appendAssistant('I couldn\u2019t finish writing just now. What I did add is still there for you to edit.')
-        } else {
-          set({ isProcessing: false })
+        if (get().isWriting && inserted === 0) {
+          throw new Error('The AI returned an empty story. Your conversation is still safe.')
         }
+      } catch (err) {
+        console.error('Journal rewrite failed:', err)
+        const detail = err instanceof Error ? err.message : String(err)
+        if (switchedToEditor) finishWriting()
+        set({
+          isWriting: false,
+          isProcessing: false,
+          isRewritingJournal: false,
+          writeError: `Could not rewrite your journal right now (${detail}). Your conversation was kept safe.`,
+        })
         return
       }
 
       if (get().isWriting) {
         finishWriting()
-        set({ isWriting: false, isProcessing: false, hasWritten: true })
-        appendAssistant('Done \u2014 I\u2019ve written today\u2019s entry. Edit anything you like.')
+        const finalHtml = editor.getHTML()
+        if (onJournalWrittenCb) {
+          onJournalWrittenCb(finalHtml)
+        }
+        set({
+          isWriting: false,
+          isProcessing: false,
+          isRewritingJournal: false,
+          writeError: null,
+          hasWritten: true,
+          journalContext: '',
+          journalPreview: '',
+        })
       } else {
-        set({ isProcessing: false })
+        set({ isProcessing: false, isRewritingJournal: false })
       }
     },
 
@@ -461,8 +575,47 @@ export const useCoWriterStore = create<CoWriterState>((set, get) => {
         return
       }
 
-      set({ isWriting: false, isProcessing: false, hasWritten: true })
+      set({ isWriting: false, isProcessing: false, isRewritingJournal: false, hasWritten: true })
       appendAssistant('Stopped \u2014 you have the pen now.')
+    },
+
+    reopenLastUserTurn: () => {
+      const state = get()
+      if (state.mode !== 'conversation') return false
+
+      // Halt Atlas immediately if it is currently streaming or thinking.
+      if (state.isWriting) {
+        stopWritingService()
+      }
+      pendingAssistantId = null
+      pendingAssistant = ''
+
+      const msgs = [...state.messages]
+      // Drop the trailing Atlas reply (either streaming or just accidentally blurted out).
+      while (msgs.length > 0 && msgs[msgs.length - 1].role === 'assistant') {
+        msgs.pop()
+      }
+      if (msgs.length === 0 || msgs[msgs.length - 1].role !== 'user') {
+        set({ isWriting: false, isProcessing: false, isRewritingJournal: false })
+        return false
+      }
+
+      const lastUser = msgs.pop()!
+      set({
+        messages: msgs,
+        isWriting: false,
+        isProcessing: false,
+        isRewritingJournal: false,
+        awaitingConfirm: false,
+      })
+
+      const editor = state.editor
+      if (editor) {
+        // Place the user's half-finished sentence right back inside the live
+        // editable line with the cursor parked at the exact last letter.
+        syncConversationToEditor(editor, msgs, state.journalPreview, lastUser.content)
+      }
+      return true
     },
   }
 })

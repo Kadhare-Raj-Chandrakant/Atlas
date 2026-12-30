@@ -1,3 +1,6 @@
+import { MicButton } from './MicButton'
+import { TypographyPopover } from './TypographyPopover'
+
 interface EditorFooterProps {
   charCount: number
   isSaving: boolean
@@ -56,6 +59,10 @@ export function EditorFooter({
         <span className="whitespace-nowrap text-xs tabular-nums text-neutral-600">
           {charCount} {charCount === 1 ? 'character' : 'characters'}
         </span>
+        <div className="ml-1 flex items-center gap-1.5 border-l border-neutral-800 pl-3">
+          <MicButton />
+          <TypographyPopover />
+        </div>
       </div>
     </div>
   )

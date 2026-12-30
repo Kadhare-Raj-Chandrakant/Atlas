@@ -17,6 +17,14 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\""
   },
   "dependencies": {
+    "@fontsource/caveat": "^6.0.2",
+    "@fontsource/dancing-script": "^6.0.2",
+    "@fontsource/homemade-apple": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.2",
+    "@fontsource/kalam": "^6.0.0",
+    "@fontsource/la-belle-aurore": "^6.0.0",
+    "@fontsource/lora": "^6.0.2",
+    "@fontsource/shadows-into-light": "^6.0.0",
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-sql": "^2.0.0",
     "@tiptap/core": "^2.11.0",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { AppShell, Sidebar, TopBar, MainContent, SidebarItem } from './shared/layout'
 import { Logo, Icon } from './shared/ui'
-import { TodayPage } from './features/editor'
+import { TodayPage, TypographySettings, VoiceSettings } from './features/editor'
 import { EntityBrowser, EntityDetail } from './features/entities'
 import { SearchPage } from './features/search'
 import { MemoryExplorer } from './features/graph'
@@ -81,7 +81,10 @@ export function App() {
           </div>
         </Sidebar>
         <MainContent>
-          <div key={activeView} className={`flex flex-1 flex-col h-full w-full overflow-y-auto ${PAGE_TRANSITIONS[activeView] || 'animate-fade-in'}`}>
+          <div
+            key={activeView}
+            className={`flex flex-1 flex-col h-full w-full ${activeView === 'today' ? 'overflow-hidden' : 'overflow-y-auto'} ${PAGE_TRANSITIONS[activeView] || 'animate-fade-in'}`}
+          >
             {activeView === 'today' && (
               <TodayPage key={`today-${params.date || 'now'}`} initialDate={params.date} />
             )}
@@ -94,7 +97,7 @@ export function App() {
             {activeView === 'graph' && <MemoryExplorer key="memory-explorer" initialMode="neighborhood" />}
             {activeView === 'insights' && <InsightsPage />}
             {activeView === 'settings' && (
-              <div className="mx-auto flex h-full w-full max-w-2xl flex-col gap-8 px-6 py-8">
+              <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-10 px-6 py-8 pb-16">
                 <div>
                   <h1 className="text-2xl font-semibold tracking-tight text-neutral-100">
                     Settings
@@ -103,12 +106,18 @@ export function App() {
                     Atlas runs entirely locally with no cloud dependency.
                   </p>
                   <div className="mt-4 rounded-lg border border-neutral-800 bg-neutral-900/50 px-6 py-4 text-sm text-neutral-400">
-                    <p>Version: 1.0.0</p>
+                    <p>Version: 0.1.0</p>
                     <p className="mt-1">Database: SQLite (local)</p>
                     <p className="mt-1">All data stays on your device.</p>
                   </div>
                 </div>
-                <AISettings />
+                <TypographySettings />
+                <div className="border-t border-neutral-800/80 pt-8">
+                  <VoiceSettings />
+                </div>
+                <div className="border-t border-neutral-800/80 pt-8">
+                  <AISettings />
+                </div>
               </div>
             )}
           </div>

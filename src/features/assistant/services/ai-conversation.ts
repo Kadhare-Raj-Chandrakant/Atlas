@@ -3,7 +3,13 @@ import { aiManager } from '../../ai/provider-manager'
 import { useAIStore } from '../../ai/hooks/useAIStore'
 import { routeQuery } from './query-router'
 import { retrieveMemory } from './memory-retrieval'
-import { addEntityAlias, formatEntityCard, getMatchingEntityCards } from './retrieval-service'
+import {
+  addEntityAlias,
+  findEntryByDate,
+  findRecentEntries,
+  formatEntityCard,
+  getMatchingEntityCards,
+} from './retrieval-service'
 import { buildChatMessages, buildPrompt, type PromptMode } from './prompt-builder'
 import { getResponse, getWritingPrompts } from './responses'
 import { planConversationGuide, type GuidePlan } from './conversation-guide'
@@ -47,6 +53,67 @@ const BLOCKED_ALIASES = new Set([
 
 function cleanEntityPhrase(s: string): string {
   return s.trim().replace(/^["'\u2018\u2019\u201C\u201D]+|["'\u2018\u2019\u201C\u201D.,!?]+$/g, '').trim()
+}
+
+const PAUSE_CUE_RE =
+  /\b(wait|wait\s+a\s+(?:sec|second|minute|moment|bit)|hold\s+on|hang\s+on|one\s+(?:sec|second|minute|moment)|give\s+me\s+a\s+(?:sec|second|minute|moment)|pause|stop|hold\s+up|brb|be\s+right\s+back|ruko|ek\s+(?:sec|second|minute))\b/i
+
+const PAUSE_REPLIES = [
+  'Sure, take your time.',
+  'No rush — I\u2019m right here whenever you\u2019re ready.',
+  'Okay, go ahead whenever you want.',
+]
+
+let pauseReplyIdx = 0
+
+function isPauseCue(message: string): boolean {
+  const trimmed = message.trim()
+  const words = trimmed.split(/\s+/).filter(Boolean)
+  if (words.length === 0 || words.length > 10) return false
+  // Only short stop/pause phrases (never hijack long sentences that merely contain "stop" or "wait").
+  return PAUSE_CUE_RE.test(trimmed) && (words.length <= 5 || /^(?:no|nope|hey|atlas|ok(?:ay)?|we'?re|you'?re|wait|stop|hold)\b/i.test(trimmed))
+}
+
+function nextPauseReply(): string {
+  const reply = PAUSE_REPLIES[pauseReplyIdx % PAUSE_REPLIES.length]
+  pauseReplyIdx += 1
+  return reply
+}
+
+const REFERS_TO_NOTES_RE =
+  /\b(today|journal|diary|notes?|entry|entries|wrote|written|writing|above|earlier|before|previous|what\s+did\s+i|this\s+morning|this\s+page|remember|conversation|see\s+it|read\s+it|read\s+my|see\s+my|check\s+it|look\s+at\s+it|what'?s\s+in|normal\s+journal|can\s+you\s+read|can\s+you\s+see|past\s+\w*\s*days?|yesterday|last\s+day|last\s+week|days?\s+(?:ago|before|back)|two\s+days|three\s+days|whole\s+conversation|main\s+journal)\b/i
+
+function isoDaysAgo(daysAgo: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - daysAgo)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function formatFriendlyDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+const PULL_PAST_DAY_RE =
+  /\b(?:pull|show|read|give\s+me|get|open|bring\s+up|see|what(?:'s|\s+was|\s+is|\s+did\s+i\s+write))\b.*\b(yesterday|today|two\s+days?\s+(?:ago|before)|2\s+days?\s+(?:ago|before)|three\s+days?\s+(?:ago|before)|3\s+days?\s+(?:ago|before)|day\s+before\s+yesterday|last\s+day)\b/i
+
+function resolveRequestedDaysAgo(message: string): number | null {
+  const m = message.match(PULL_PAST_DAY_RE)
+  if (!m) return null
+  const phrase = m[1].toLowerCase()
+  if (phrase === 'today') return 0
+  if (phrase === 'yesterday' || phrase === 'last day') return 1
+  if (phrase.includes('day before yesterday') || phrase.includes('two') || phrase.includes('2')) return 2
+  if (phrase.includes('three') || phrase.includes('3')) return 3
+  return null
 }
 
 function parseAliasTeaching(message: string): { alias: string; target: string } | null {
@@ -97,6 +164,61 @@ function parseAliasTeaching(message: string): { alias: string; target: string } 
 export async function runAIConversation(
   input: AIConversationInput,
 ): Promise<AIConversationResult> {
+  // Handle immediate human turn-taking cues ("wait", "hold on", "stop", "one sec")
+  // cleanly without polluting the prompt with old notes or making the user wait.
+  if (isPauseCue(input.question)) {
+    return {
+      content: nextPauseReply(),
+      citations: [],
+    }
+  }
+
+  // Deterministic zero-hallucination lookup for "pull/show/read yesterday's (or N days ago's)
+  // journal entry / conversation" — NEVER lets a local model invent a fake past conversation!
+  const requestedDaysAgo = resolveRequestedDaysAgo(input.question)
+  if (requestedDaysAgo !== null) {
+    const targetDate = isoDaysAgo(requestedDaysAgo)
+    const label = formatFriendlyDate(targetDate)
+    const asksConversation = /\bconversation|chat|talk(?:ed)?\b/i.test(input.question)
+    try {
+      const entry = await findEntryByDate(targetDate)
+      if (entry && entry.contentText.trim()) {
+        const note = asksConversation
+          ? '\n\n(I only keep saved journal entries — raw past chat transcripts aren\u2019t stored unless they were written into the journal.)'
+          : ''
+        return {
+          content: `Here\u2019s what is saved in your journal for ${label}:\n\n${entry.contentText.trim()}${note}`,
+          citations: [{ date: targetDate, preview: entry.contentText.trim().slice(0, 100) }],
+        }
+      }
+      // Also check UTC date string if local date differed (e.g. just after midnight IST).
+      const utcDate = new Date(Date.now() - requestedDaysAgo * 86400_000).toISOString().split('T')[0]
+      if (utcDate !== targetDate) {
+        const utcEntry = await findEntryByDate(utcDate)
+        if (utcEntry && utcEntry.contentText.trim()) {
+          const note = asksConversation
+            ? '\n\n(I only keep saved journal entries — raw past chat transcripts aren\u2019t stored unless they were written into the journal.)'
+            : ''
+          return {
+            content: `Here\u2019s what is saved in your journal for ${formatFriendlyDate(utcDate)}:\n\n${utcEntry.contentText.trim()}${note}`,
+            citations: [{ date: utcDate, preview: utcEntry.contentText.trim().slice(0, 100) }],
+          }
+        }
+      }
+      return {
+        content: asksConversation
+          ? `Nothing is saved in your journal for ${label} — and I don\u2019t store raw past chat transcripts separately, only finished journal entries.`
+          : `I checked your journal for ${label}, and nothing has been saved for that day yet.`,
+        citations: [],
+      }
+    } catch {
+      return {
+        content: `I couldn\u2019t read your journal for ${label} right now.`,
+        citations: [],
+      }
+    }
+  }
+
   // Deterministic zero-token alias teaching hook — never hallucinates via LLM.
   const aliasTeaching = parseAliasTeaching(input.question)
   if (aliasTeaching) {
@@ -142,24 +264,64 @@ export async function runAIConversation(
   let citations: Citation[] = []
   let context = ''
   let promptMode: PromptMode = 'memory'
-  const earlierBlock = input.earlierContext?.trim()
-    ? `Earlier notes from today (background memory only — do not re-read or recap unless asked):\n${input.earlierContext.trim().slice(0, 2000)}`
-    : ''
-  const todayBlock = input.journalContext?.trim()
-    ? `What the user just wrote right now:\n${input.journalContext.trim().slice(0, 3500)}`
-    : ''
+  const isFirstAutoTurn = input.history.length === 0 && input.forceMode === 'conversation'
+  const lastUserHistory = [...input.history].reverse().find((m) => m.role === 'user')?.content ?? ''
+  const refersToNotes =
+    REFERS_TO_NOTES_RE.test(input.question) ||
+    (lastUserHistory.length > 0 && REFERS_TO_NOTES_RE.test(lastUserHistory))
+  const includeSessionNotes = isFirstAutoTurn || refersToNotes
+
+  const earlierHeader = isFirstAutoTurn
+    ? 'Earlier notes from today (background memory only — do not dump or recite unless asked):'
+    : 'Saved notes in today\u2019s journal (you CAN see and read these directly — quote or summarize from them honestly when asked):'
+
+  const earlierBlock =
+    includeSessionNotes && input.earlierContext?.trim()
+      ? `${earlierHeader}\n${input.earlierContext.trim().slice(0, 2500)}`
+      : ''
+  const todayBlock =
+    includeSessionNotes && input.journalContext?.trim()
+      ? `What the user wrote in this session (you CAN see and read this directly):\n${input.journalContext.trim().slice(0, 2500)}`
+      : ''
 
   if (effectiveMode === 'conversation') {
-    // Real back-and-forth through the local LLM; passively inject compact Entity Cards (max 3)
-    // only when known SQLite entity names appear in the user message or today's notes.
+    // Real back-and-forth through the local LLM; only match Entity Cards against
+    // what the user JUST said (plus journal text on the very first auto-reply turn)
+    // so unrelated people/notes never pollute ordinary conversation turns.
     promptMode = 'conversation'
     const parts: string[] = []
     if (earlierBlock) parts.push(earlierBlock)
     if (todayBlock) parts.push(todayBlock)
+    if (refersToNotes) {
+      // Pull real saved entries from SQLite across the past 10 days so Atlas can
+      // actually read today, yesterday, two days before, etc. — never bluffing.
+      try {
+        const recent = await findRecentEntries(10, 8)
+        const nonEmpty = recent.filter((e) => e.contentText.trim().length > 0)
+        if (nonEmpty.length > 0) {
+          const formatted = nonEmpty
+            .map((e) => `[${e.date}]\n${e.contentText.trim()}`)
+            .join('\n\n')
+          parts.push(
+            `Real saved entries from the user\u2019s main journal (newest first \u2014 you CAN read these directly and answer accurately by date):\n${formatted}`,
+          )
+          citations = nonEmpty.slice(0, 4).map((e) => ({
+            date: e.date,
+            preview: e.contentText.trim().slice(0, 100),
+          }))
+        } else if (!earlierBlock && !todayBlock) {
+          parts.push('Journal status: No saved entries were found in the user\u2019s main journal for the past 10 days.')
+        }
+      } catch {
+        if (!earlierBlock && !todayBlock) {
+          parts.push('Journal status: Nothing has been written in today\u2019s journal yet.')
+        }
+      }
+    }
     try {
-      const cardQuery = [input.question, input.journalContext ?? '', input.earlierContext ?? '']
-        .filter(Boolean)
-        .join('\n')
+      const cardQuery = isFirstAutoTurn
+        ? [input.question, input.journalContext ?? ''].filter(Boolean).join('\n')
+        : input.question
       const cards = await getMatchingEntityCards(cardQuery, 3)
       if (cards.length > 0) {
         parts.push(cards.map(formatEntityCard).join('\n\n'))
@@ -170,8 +332,19 @@ export async function runAIConversation(
     }
     context = parts.join('\n\n')
   } else if (effectiveMode === 'knowledge') {
-    // Pure knowledge: never query the journal.
-    promptMode = 'knowledge'
+    // Still check Entity Cards in case the user asked "who is Kabir?" or "tell me about Atlas".
+    try {
+      const cards = await getMatchingEntityCards(input.question, 2)
+      if (cards.length > 0) {
+        promptMode = 'hybrid'
+        context = cards.map(formatEntityCard).join('\n\n')
+        citations = cards.map((c) => ({ date: c.lastDate, preview: c.firstSnippet.slice(0, 100) }))
+      } else {
+        promptMode = 'knowledge'
+      }
+    } catch {
+      promptMode = 'knowledge'
+    }
   } else {
     // Memory or hybrid: reuse the existing retrieval layer.
     promptMode = effectiveMode === 'hybrid' ? 'hybrid' : 'memory'

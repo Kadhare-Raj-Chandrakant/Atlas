@@ -28,6 +28,12 @@ export interface ModelPullProgress {
   totalBytes?: number
 }
 
+export interface GenerationOptions {
+  numCtx?: number
+  numPredict?: number
+  temperature?: number
+}
+
 export interface AIProvider {
   readonly id: ProviderId
   readonly name: string
@@ -38,17 +44,19 @@ export interface AIProvider {
   listModels(): Promise<AIModel[]>
   currentModel(): string | null
   setModel(model: string | null): void
-  generate(prompt: string, model?: string): Promise<string>
+  generate(prompt: string, model?: string, options?: GenerationOptions): Promise<string>
   streamGenerate(
     prompt: string,
     model: string | undefined,
     onToken: (token: string) => void,
+    options?: GenerationOptions,
   ): Promise<string>
-  chat?(messages: ChatMessage[], model?: string): Promise<string>
+  chat?(messages: ChatMessage[], model?: string, options?: GenerationOptions): Promise<string>
   streamChat?(
     messages: ChatMessage[],
     model: string | undefined,
     onToken: (token: string) => void,
+    options?: GenerationOptions,
   ): Promise<string>
   /** Silently preload the selected model into memory so the first reply is fast. */
   warmUp?(model?: string): Promise<void>

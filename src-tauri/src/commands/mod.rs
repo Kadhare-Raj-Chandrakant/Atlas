@@ -1,3 +1,5 @@
+pub mod voice;
+
 use tauri::State;
 use crate::database::connection::Database;
 use crate::models::{Entry, EntryProjection, EntityInput, EntitySummary, EntityDetail, EntityCard, EntityAlias, SearchResults, MemoryChunkResult, RelatedEntitiesResponse, GlobalGraphResponse, MemoryInsights};

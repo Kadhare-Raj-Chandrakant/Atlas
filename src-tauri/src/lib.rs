@@ -17,6 +17,7 @@ pub fn run() {
             let database =
                 Database::new(db_path.to_str().unwrap()).expect("failed to initialize database");
             app.manage(database);
+            app.manage(commands::voice::WhisperServerState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -42,7 +43,19 @@ pub fn run() {
             commands::ensure_ai_engine,
             commands::ollama_http,
             commands::ollama_http_stream,
+            commands::voice::voice_status,
+            commands::voice::setup_voice_engine,
+            commands::voice::start_voice_server,
+            commands::voice::stop_voice_server,
+            commands::voice::transcribe_audio,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
+                if let Some(state) = app_handle.try_state::<commands::voice::WhisperServerState>() {
+                    state.stop();
+                }
+            }
+        });
 }

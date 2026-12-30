@@ -2,9 +2,12 @@
   min-height: 50vh;
   padding: 0;
   outline: none;
-  line-height: 1.75;
-  color: var(--color-neutral-100);
-  font-size: 1rem;
+  font-family: var(--editor-font-family, var(--font-sans));
+  font-size: var(--editor-font-size, 1rem);
+  line-height: var(--editor-line-height, 1.8);
+  color: var(--editor-ink-color, var(--color-neutral-100));
+  font-variant-ligatures: contextual common-ligatures;
+  font-feature-settings: 'liga' 1, 'calt' 1;
 }
 
 .ProseMirror > * + * {
@@ -12,36 +15,36 @@
 }
 
 .ProseMirror h1 {
-  font-size: 1.5rem;
+  font-size: 1.5em;
   font-weight: 700;
   line-height: 1.3;
-  color: var(--color-neutral-100);
+  color: var(--editor-heading-color, var(--color-neutral-100));
   margin-top: 1.5em;
   margin-bottom: 0.5em;
 }
 
 .ProseMirror h2 {
-  font-size: 1.25rem;
+  font-size: 1.25em;
   font-weight: 600;
   line-height: 1.35;
-  color: var(--color-neutral-100);
+  color: var(--editor-heading-color, var(--color-neutral-100));
   margin-top: 1.25em;
   margin-bottom: 0.5em;
 }
 
 .ProseMirror h3 {
-  font-size: 1.125rem;
+  font-size: 1.125em;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--color-neutral-200);
+  color: var(--editor-heading-color, var(--color-neutral-200));
   margin-top: 1em;
   margin-bottom: 0.5em;
 }
 
 .ProseMirror p {
   margin: 0.5em 0;
-  line-height: 1.75;
-  color: var(--color-neutral-200);
+  line-height: var(--editor-line-height, 1.8);
+  color: var(--editor-ink-color, var(--color-neutral-200));
 }
 
 .ProseMirror ul,
@@ -51,7 +54,7 @@
 
 .ProseMirror li {
   margin: 0.25em 0;
-  color: var(--color-neutral-200);
+  color: var(--editor-ink-color, var(--color-neutral-200));
 }
 
 .ProseMirror li p {
@@ -209,4 +212,254 @@
   content: 'Continue writing…';
   color: var(--color-neutral-600);
   pointer-events: none;
+}
+
+/* Organic handwriting physics (deterministic seeded variations). */
+.hw-block {
+  transform-origin: left center;
+  transform: translateY(var(--hw-line-y, 0px)) rotate(var(--hw-line-r, 0deg));
+}
+
+.hw-word {
+  display: inline-block;
+  transform-origin: center 75%;
+  transform: translateY(var(--hw-y, 0px)) rotate(var(--hw-r, 0deg))
+    skewX(var(--hw-sk, 0deg));
+  opacity: var(--hw-o, 1);
+  letter-spacing: var(--hw-ls, 0em);
+  will-change: auto;
+}
+
+.hw-glyph {
+  display: inline-block;
+  transform-origin: center 78%;
+  transform: translateY(var(--hw-y, 0px)) rotate(var(--hw-r, 0deg))
+    scale(var(--hw-sc, 1));
+  opacity: var(--hw-o, 1);
+  will-change: auto;
+}
+
+/* Optional ruled notebook lines & aesthetic book page surfaces. */
+.book-page-surface {
+  transition: background-color 280ms ease, color 280ms ease, border-color 280ms ease;
+}
+
+.book-page-ruled .ProseMirror,
+.book-page-margin .ProseMirror,
+.book-page-midnight .ProseMirror,
+.book-page-parchment .ProseMirror {
+  line-height: var(--editor-line-height-px, 29px);
+  background-size: 100% var(--editor-line-height-px, 29px);
+  background-position: 0 0;
+  background-attachment: local;
+}
+
+.book-page-ruled .ProseMirror {
+  background-image: linear-gradient(
+    to bottom,
+    transparent calc(var(--editor-line-height-px, 29px) - 1px),
+    rgba(255, 255, 255, 0.07) calc(var(--editor-line-height-px, 29px) - 1px),
+    rgba(255, 255, 255, 0.07) var(--editor-line-height-px, 29px)
+  );
+}
+
+.book-page-dotted .ProseMirror {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: 0 12px;
+  background-attachment: local;
+}
+
+.book-page-grid .ProseMirror {
+  background-image:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-attachment: local;
+}
+
+.book-page-margin .ProseMirror {
+  padding-left: 2.25rem;
+  background-image:
+    linear-gradient(
+      to right,
+      transparent 1.4rem,
+      rgba(225, 29, 72, 0.32) 1.4rem,
+      rgba(225, 29, 72, 0.32) calc(1.4rem + 1px),
+      transparent calc(1.4rem + 1px)
+    ),
+    linear-gradient(
+      to bottom,
+      transparent calc(var(--editor-line-height-px, 29px) - 1px),
+      rgba(255, 255, 255, 0.068) calc(var(--editor-line-height-px, 29px) - 1px),
+      rgba(255, 255, 255, 0.068) var(--editor-line-height-px, 29px)
+    );
+  background-size: 100% 100%, 100% var(--editor-line-height-px, 29px);
+}
+
+.book-page-midnight {
+  background:
+    radial-gradient(ellipse at top, rgba(228, 190, 137, 0.045), transparent 58%),
+    #1b1612;
+  box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.45);
+}
+
+.book-page-midnight .ProseMirror {
+  padding-left: 2.25rem;
+  background-image:
+    linear-gradient(
+      to right,
+      transparent 1.4rem,
+      rgba(212, 163, 115, 0.24) 1.4rem,
+      rgba(212, 163, 115, 0.24) calc(1.4rem + 1px),
+      transparent calc(1.4rem + 1px)
+    ),
+    linear-gradient(
+      to bottom,
+      transparent calc(var(--editor-line-height-px, 29px) - 1px),
+      rgba(228, 190, 137, 0.11) calc(var(--editor-line-height-px, 29px) - 1px),
+      rgba(228, 190, 137, 0.11) var(--editor-line-height-px, 29px)
+    );
+  background-size: 100% 100%, 100% var(--editor-line-height-px, 29px);
+}
+
+.book-page-parchment {
+  background:
+    radial-gradient(ellipse at center, #f8f2e4 0%, #f1e7d1 78%, #e8dbc0 100%);
+  box-shadow: inset 0 0 64px rgba(102, 74, 42, 0.18);
+  color: #2c2219;
+}
+
+.book-page-parchment .ProseMirror {
+  padding-left: 2.25rem;
+  caret-color: #3d2c1e;
+  background-image:
+    linear-gradient(
+      to right,
+      transparent 1.4rem,
+      rgba(168, 78, 68, 0.28) 1.4rem,
+      rgba(168, 78, 68, 0.28) calc(1.4rem + 1px),
+      transparent calc(1.4rem + 1px)
+    ),
+    linear-gradient(
+      to bottom,
+      transparent calc(var(--editor-line-height-px, 29px) - 1px),
+      rgba(110, 86, 60, 0.17) calc(var(--editor-line-height-px, 29px) - 1px),
+      rgba(110, 86, 60, 0.17) var(--editor-line-height-px, 29px)
+    );
+  background-size: 100% 100%, 100% var(--editor-line-height-px, 29px);
+}
+
+.book-page-parchment .ProseMirror p.is-editor-empty:first-child::before,
+.book-page-parchment .ProseMirror p.convo-input:empty::before {
+  color: rgba(74, 56, 38, 0.42);
+}
+
+.book-page-parchment .ProseMirror strong {
+  color: #1c150f;
+}
+
+.book-page-parchment .ProseMirror blockquote {
+  border-left-color: #8b5e3c;
+  color: #5c4938;
+}
+
+.book-page-parchment .ProseMirror blockquote p {
+  color: #5c4938;
+}
+
+.book-page-parchment .convo-you {
+  color: rgba(74, 56, 38, 0.58);
+}
+
+.book-page-parchment .convo-atlas {
+  color: #4f46e5;
+  opacity: 0.78;
+}
+
+.book-page-parchment .voice-live {
+  color: #4338ca;
+  text-decoration-color: rgba(79, 70, 229, 0.4);
+}
+
+.book-page-parchment ::-webkit-scrollbar-thumb {
+  background-color: rgba(94, 72, 48, 0.28);
+}
+
+/* Lock every paragraph and turn label strictly onto ruled lines — eliminates
+   the bloated multi-line gaps between You and Atlas replies. */
+.page-ruled .ProseMirror > * + * {
+  margin-top: 0;
+}
+
+.page-ruled .ProseMirror p {
+  margin: 0;
+  padding: 0;
+  min-height: var(--editor-line-height-px, 29px);
+  line-height: var(--editor-line-height-px, 29px);
+}
+
+.page-ruled .ProseMirror .convo-turn-label {
+  margin: 0;
+  padding: 0 0 2px 0;
+  height: var(--editor-line-height-px, 29px);
+  min-height: var(--editor-line-height-px, 29px);
+  line-height: 1;
+  display: flex;
+  align-items: flex-end;
+  opacity: 0.8;
+}
+
+.page-ruled .ProseMirror h1,
+.page-ruled .ProseMirror h2,
+.page-ruled .ProseMirror h3 {
+  margin: 0;
+  padding: 0;
+  line-height: var(--editor-line-height-px, 29px);
+}
+
+.page-ruled .ProseMirror li {
+  margin: 0;
+  line-height: var(--editor-line-height-px, 29px);
+}
+
+.page-ruled .ProseMirror hr {
+  margin: calc(var(--editor-line-height-px, 29px) * 0.5) 0;
+}
+
+/* Even on un-ruled pages, keep Conversation Mode spacing tighter and warmer. */
+.convo-turn-label {
+  font-family: var(--font-sans) !important;
+  transform: none !important;
+}
+
+.convo-turn-label + p {
+  margin-top: 0.15em;
+}
+
+/* Subtle paper sheet framing in the Settings live preview. */
+.book-preview-card.book-page-ruled,
+.book-preview-card.book-page-margin,
+.book-preview-card.book-page-midnight,
+.book-preview-card.book-page-parchment {
+  background-attachment: local;
+}
+
+/* Live streaming voice text while the user is still speaking (before locking into ink). */
+.voice-live {
+  color: var(--color-primary-200);
+  opacity: 0.78;
+  text-decoration: underline;
+  text-decoration-color: rgba(129, 140, 248, 0.35);
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+}
+
+@keyframes voice-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
 }

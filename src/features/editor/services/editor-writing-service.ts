@@ -23,6 +23,134 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
 const livingInkKey = new PluginKey('livingInk')
 const convoLockKey = new PluginKey('convoLock')
+const liveVoiceKey = new PluginKey('liveVoice')
+
+let liveVoiceRange: { from: number; to: number } | null = null
+let scrollFollowListener: ((force?: boolean) => void) | null = null
+
+export function registerScrollFollowListener(
+  listener: ((force?: boolean) => void) | null,
+): void {
+  scrollFollowListener = listener
+}
+
+export function requestScrollFollow(force = false): void {
+  if (!scrollFollowListener) return
+  requestAnimationFrame(() => {
+    scrollFollowListener?.(force)
+  })
+}
+
+export function setLiveVoiceDraft(editor: EditorInstance, text: string): void {
+  const cleaned = text.trim()
+  if (!cleaned) return
+  runProgrammaticEdit(() => {
+    const docSize = editor.state.doc.content.size
+    if (liveVoiceRange) {
+      const from = Math.max(1, Math.min(liveVoiceRange.from, docSize))
+      const to = Math.max(from, Math.min(liveVoiceRange.to, docSize))
+      const prevChar = from > 1 ? editor.state.doc.textBetween(from - 1, from, ' ') : ''
+      const content = prevChar.length > 0 && !/\s/.test(prevChar) ? ` ${cleaned}` : cleaned
+      const tr = editor.state.tr
+        .insertText(content, from, to)
+        .setMeta(liveVoiceKey, { type: 'set', from, to: from + content.length })
+      editor.view.dispatch(tr)
+      liveVoiceRange = { from, to: from + content.length }
+      return
+    }
+
+    let insertPos = editor.state.selection.from
+    if (conversationLocked) {
+      const endPos = Math.max(1, editor.state.doc.content.size - 1)
+      if (editableFrom !== null && insertPos < editableFrom) {
+        insertPos = endPos
+      } else if (editableFrom === null) {
+        return
+      }
+    }
+    const prevChar =
+      insertPos > 1 ? editor.state.doc.textBetween(insertPos - 1, insertPos, ' ') : ''
+    const content = prevChar.length > 0 && !/\s/.test(prevChar) ? ` ${cleaned}` : cleaned
+    const tr = editor.state.tr
+      .insertText(content, insertPos, insertPos)
+      .setMeta(liveVoiceKey, { type: 'set', from: insertPos, to: insertPos + content.length })
+    editor.view.dispatch(tr)
+    liveVoiceRange = { from: insertPos, to: insertPos + content.length }
+  })
+  requestScrollFollow()
+}
+
+export function commitLiveVoiceDraft(
+  editor: EditorInstance,
+  finalText: string,
+  options?: { trailingSpace?: boolean },
+): void {
+  const cleaned = finalText.trim()
+  if (!cleaned) {
+    clearLiveVoiceDraft(editor)
+    return
+  }
+  const suffix = options?.trailingSpace ? ' ' : ''
+  runProgrammaticEdit(() => {
+    const docSize = editor.state.doc.content.size
+    if (liveVoiceRange) {
+      const from = Math.max(1, Math.min(liveVoiceRange.from, docSize))
+      const to = Math.max(from, Math.min(liveVoiceRange.to, docSize))
+      const prevChar = from > 1 ? editor.state.doc.textBetween(from - 1, from, ' ') : ''
+      const content =
+        (prevChar.length > 0 && !/\s/.test(prevChar) ? ` ${cleaned}` : cleaned) + suffix
+      const tr = editor.state.tr
+        .insertText(content, from, to)
+        .setMeta(liveVoiceKey, { type: 'clear' })
+      editor.view.dispatch(tr)
+      const end = Math.min(from + content.length, editor.state.doc.content.size)
+      editor.commands.setTextSelection(end)
+      liveVoiceRange = null
+      return
+    }
+
+    let insertPos = editor.state.selection.from
+    if (conversationLocked) {
+      const endPos = Math.max(1, editor.state.doc.content.size - 1)
+      if (editableFrom !== null && insertPos < editableFrom) {
+        insertPos = endPos
+      } else if (editableFrom === null) {
+        return
+      }
+    }
+    const prevChar =
+      insertPos > 1 ? editor.state.doc.textBetween(insertPos - 1, insertPos, ' ') : ''
+    const content =
+      (prevChar.length > 0 && !/\s/.test(prevChar) ? ` ${cleaned}` : cleaned) + suffix
+    const tr = editor.state.tr
+      .insertText(content, insertPos, insertPos)
+      .setMeta(liveVoiceKey, { type: 'clear' })
+    editor.view.dispatch(tr)
+    const end = Math.min(insertPos + content.length, editor.state.doc.content.size)
+    editor.commands.setTextSelection(end)
+  })
+  requestScrollFollow()
+}
+
+export function clearLiveVoiceDraft(editor: EditorInstance | null): void {
+  if (!editor || !liveVoiceRange) {
+    liveVoiceRange = null
+    return
+  }
+  const range = liveVoiceRange
+  liveVoiceRange = null
+  runProgrammaticEdit(() => {
+    try {
+      const docSize = editor.state.doc.content.size
+      const from = Math.max(1, Math.min(range.from, docSize))
+      const to = Math.max(from, Math.min(range.to, docSize))
+      const tr = editor.state.tr.delete(from, to).setMeta(liveVoiceKey, { type: 'clear' })
+      editor.view.dispatch(tr)
+    } catch {
+      // editor torn down
+    }
+  })
+}
 
 let conversationLocked = false
 let editableFrom: number | null = null
@@ -105,11 +233,38 @@ const livingInkPlugin = new Plugin({
   },
 })
 
+const liveVoicePlugin = new Plugin({
+  key: liveVoiceKey,
+  state: {
+    init: () => DecorationSet.empty,
+    apply(tr, old) {
+      const meta = tr.getMeta(liveVoiceKey) as
+        | { type: 'set'; from: number; to: number }
+        | { type: 'clear' }
+        | undefined
+      if (meta?.type === 'set' && meta.to > meta.from) {
+        return DecorationSet.create(tr.doc, [
+          Decoration.inline(meta.from, meta.to, { class: 'voice-live' }),
+        ])
+      }
+      if (meta?.type === 'clear') {
+        return DecorationSet.empty
+      }
+      return old.map(tr.mapping, tr.doc)
+    },
+  },
+  props: {
+    decorations(state) {
+      return liveVoiceKey.getState(state)
+    },
+  },
+})
+
 /** Register on the editor so revealed sentences can be decorated and committed turns stay read-only. */
 export const LivingInk = Extension.create({
   name: 'livingInk',
   addProseMirrorPlugins() {
-    return [livingInkPlugin, convoLockPlugin]
+    return [livingInkPlugin, convoLockPlugin, liveVoicePlugin]
   },
 })
 
@@ -196,6 +351,7 @@ function insertText(editor: EditorInstance, text: string): void {
     to = editor.state.selection.from
   }
   inserting = false
+  requestScrollFollow()
 
   if (to > from) {
     try {
@@ -287,6 +443,7 @@ export function prepareInlineResponse(editor: EditorInstance): void {
     .run()
   editor.commands.focus('end')
   inserting = false
+  requestScrollFollow(true)
 }
 
 function flushRemaining(editor: EditorInstance): void {

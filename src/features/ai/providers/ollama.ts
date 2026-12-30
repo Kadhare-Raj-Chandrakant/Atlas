@@ -1,12 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { AIProvider, AIModel, ChatMessage, ModelPullProgress, ProviderId } from '../types'
+import type { AIProvider, AIModel, ChatMessage, GenerationOptions, ModelPullProgress, ProviderId } from '../types'
 
 const DEFAULT_BASE_URL = 'http://localhost:11434'
 const REQUEST_TIMEOUT_SECS = 3
 const FIRST_TOKEN_TIMEOUT_MS = 6000
 const KEEP_ALIVE = '30m'
-const STOP_SEQUENCES = ['\nUser:', '\n\nUser:']
+const STOP_SEQUENCES = ['\nUser:', '\n\nUser:', '\n- **User:**', '\n**User:**']
 
 interface OllamaHttpResponse {
   status: number
@@ -27,6 +27,10 @@ function nextStreamId(): string {
 function isTimeoutError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
   return /timed?\s*out|operation timed out|curl:\s*\(28\)|abort/i.test(msg)
+}
+
+function stripThinkingBlocks(text: string): string {
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
 }
 
 async function localHttp(
@@ -143,11 +147,18 @@ export class OllamaProvider implements AIProvider {
     this.selectedModel = model
   }
 
-  private buildOptions(): Record<string, unknown> {
-    // 2048 context + 180-token cap keeps local 4GB-VRAM / CPU responses crisp and fast.
-    return this.forceCpu
-      ? { num_ctx: 2048, num_predict: 180, temperature: 0.7, num_gpu: 0 }
-      : { num_ctx: 2048, num_predict: 180, temperature: 0.7 }
+  private buildOptions(overrides?: GenerationOptions): Record<string, unknown> {
+    // 2048 context + 200-token cap + 0.55 temperature + repeat_penalty keeps local chat sharp and loop-free;
+    // Ollama reads `stop` inside `options`, NOT only at the top level.
+    const opts: Record<string, unknown> = {
+      num_ctx: overrides?.numCtx ?? 2048,
+      num_predict: overrides?.numPredict ?? 200,
+      temperature: overrides?.temperature ?? 0.55,
+      repeat_penalty: 1.12,
+      stop: STOP_SEQUENCES,
+    }
+    if (this.forceCpu) opts.num_gpu = 0
+    return opts
   }
 
   async pullModel(
@@ -220,7 +231,7 @@ export class OllamaProvider implements AIProvider {
     }
   }
 
-  async generate(prompt: string, model?: string): Promise<string> {
+  async generate(prompt: string, model?: string, options?: GenerationOptions): Promise<string> {
     const target = model ?? this.selectedModel
     if (!target) return ''
     const run = async (useCpu: boolean): Promise<string> => {
@@ -233,10 +244,10 @@ export class OllamaProvider implements AIProvider {
           prompt,
           stream: false,
           keep_alive: KEEP_ALIVE,
-          options: this.buildOptions(),
+          options: this.buildOptions(options),
           stop: STOP_SEQUENCES,
         },
-        useCpu ? 60 : Math.ceil(FIRST_TOKEN_TIMEOUT_MS / 1000),
+        useCpu ? 120 : Math.ceil(FIRST_TOKEN_TIMEOUT_MS / 1000),
       )
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`Ollama returned ${res.status}${res.body ? `: ${res.body}` : ''}`)
@@ -261,6 +272,7 @@ export class OllamaProvider implements AIProvider {
     prompt: string,
     model: string | undefined,
     onToken: (token: string) => void,
+    options?: GenerationOptions,
   ): Promise<string> {
     const target = model ?? this.selectedModel
     if (!target) return ''
@@ -276,7 +288,7 @@ export class OllamaProvider implements AIProvider {
           prompt,
           stream: true,
           keep_alive: KEEP_ALIVE,
-          options: this.buildOptions(),
+          options: this.buildOptions(options),
           stop: STOP_SEQUENCES,
         },
         120,
@@ -312,7 +324,7 @@ export class OllamaProvider implements AIProvider {
     }
   }
 
-  async chat(messages: ChatMessage[], model?: string): Promise<string> {
+  async chat(messages: ChatMessage[], model?: string, options?: GenerationOptions): Promise<string> {
     const target = model ?? this.selectedModel
     if (!target) return ''
     const run = async (useCpu: boolean): Promise<string> => {
@@ -322,21 +334,21 @@ export class OllamaProvider implements AIProvider {
         messages,
         stream: false,
         keep_alive: KEEP_ALIVE,
-        options: this.buildOptions(),
+        options: this.buildOptions(options),
       }
       if (/qwen3/i.test(target)) body.think = false
       const res = await localHttp(
         'POST',
         `${this.baseUrl}/api/chat`,
         body,
-        useCpu ? 60 : Math.ceil(FIRST_TOKEN_TIMEOUT_MS / 1000),
+        useCpu ? 120 : Math.ceil(FIRST_TOKEN_TIMEOUT_MS / 1000),
       )
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`Ollama chat returned ${res.status}${res.body ? `: ${res.body}` : ''}`)
       }
       const data = JSON.parse(res.body) as { message?: { content?: string }; error?: string }
       if (data.error) throw new Error(data.error)
-      return data.message?.content ?? ''
+      return stripThinkingBlocks(data.message?.content ?? '')
     }
 
     try {
@@ -354,6 +366,7 @@ export class OllamaProvider implements AIProvider {
     messages: ChatMessage[],
     model: string | undefined,
     onToken: (token: string) => void,
+    options?: GenerationOptions,
   ): Promise<string> {
     const target = model ?? this.selectedModel
     if (!target) return ''
@@ -365,7 +378,7 @@ export class OllamaProvider implements AIProvider {
         messages,
         stream: true,
         keep_alive: KEEP_ALIVE,
-        options: this.buildOptions(),
+        options: this.buildOptions(options),
       }
       if (/qwen3/i.test(target)) body.think = false
       let full = ''

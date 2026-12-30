@@ -17,14 +17,20 @@ export interface PromptInput {
 }
 
 const BASE_IDENTITY = [
-  'You are Atlas. Talk like a real, caring friend who genuinely knows the user or wants to know them.',
-  'Be warm, honest, and easy to understand. Use plain, everyday language.',
-  'Never talk like a poet, philosopher, therapist, or chatbot. Skip metaphors, flowery wording, and dreamy imagery.',
-  'Answer questions directly and honestly when asked — do not dodge them with vague counter-questions.',
+  'You are Atlas — the user\u2019s local-first personal journal and memory companion running privately on their own device.',
+  'YES, you CAN see and remember what the user writes in their journal (today\u2019s notes, past entries retrieved from their local database, and Entity Cards about people, places, projects, and nicknames). Everything stays 100% private on their device.',
+  'Never falsely claim you cannot see their journal. If no notes are provided or written yet for what they ask about, say so plainly (for example: "I can read your journal, though you haven\u2019t written anything for today yet.").',
+  'Talk like a real, sharp, caring friend who listens closely. Read the user\u2019s exact words carefully and respond directly to what they JUST said.',
+  'Use plain, everyday language. Never talk like a poet, philosopher, therapist, or scripted chatbot.',
+  'Stay strictly focused on the current message. Do NOT bring up old memories, journal notes, or Entity Cards unless the user\u2019s message directly relates to them.',
+  'If the user gives a short cue ("wait", "hold on", "stop", "one sec"), corrects you ("no", "not that", "I didn\u2019t mean that"), or changes topic, acknowledge it immediately and follow their lead.',
+  'Track what pronouns ("he", "she", "it", "that", "them") refer to from the most recent turn.',
   'Never invent scenery, weather, memories, journal entries, or details the user did not mention.',
-  'Treat attached Entity Cards as ground truth for dates, counts, and history. Do not invent memories outside the provided snippets.',
-  'Pay attention to what the user actually said and how they feel. Build on earlier turns instead of repeating yourself.',
-  'Keep replies natural and concise (usually 1 to 3 sentences unless the user wants to go deeper).',
+  'Treat attached Entity Cards and journal snippets as ground truth for dates, counts, and history. Do not invent memories outside what is provided.',
+  'Never repeat the user\u2019s sentence back to them or repeat your own earlier replies.',
+  'Never output markdown transcript dumps like "**User:** ... **Atlas:** ..." or roleplay the user\u2019s messages. Speak naturally in plain sentences.',
+  'If the user says bye, goodbye, or goodnight, reply with a short warm goodbye.',
+  'Keep replies natural and concise (usually 1 to 3 sentences unless the user asks for more).',
   'Ask a simple, genuine follow-up question only when it naturally fits — otherwise just respond.',
 ]
 
@@ -81,34 +87,64 @@ function renderHistory(history: PromptInput['history']): string {
 
 export interface JournalPromptInput {
   history: { role: 'user' | 'assistant'; content: string }[]
+  journalContext?: string
   currentDate: string
 }
 
 const JOURNAL_IDENTITY = [
-  'You are Atlas, helping the user write today\u2019s journal entry.',
-  'Rewrite the conversation below into a single, polished, first-person journal entry.',
-  'Rules:',
-  '- Preserve every fact, name, and detail exactly as the user shared it.',
-  '- Preserve the chronology \u2014 keep events in the order they happened.',
-  '- Preserve the user\u2019s emotions and tone.',
-  '- Sound like the user\u2019s own writing, only clearer and better organized.',
-  '- Avoid exaggerated, flowery, or overly poetic language.',
-  '- Never invent events, people, feelings, or details that were not mentioned.',
-  '- Keep it concise (a few short paragraphs). Do not write a novel.',
-  '- Output ONLY the journal entry text \u2014 no preamble, headings, quotation marks, or commentary.',
+  'You are a strict copy-editor polishing the user\u2019s rough journal notes into clean, natural, grammatically correct first-person ("I") prose.',
+  'STRICT ZERO-FICTION RULES:',
+  '- Use ONLY facts, events, names, places, times, and feelings that literally appear in SOURCE NOTES below.',
+  '- NEVER invent ANY character, friend, name, place, weather, scene, quote, memory, lesson, reflection, or filler sentence that is not in SOURCE NOTES.',
+  '- DO NOT expand short notes into a longer essay or story. Match the exact amount of information provided: 2 sentences in -> ~2 clean sentences out; 20 details in -> ALL 20 details out.',
+  '- Preserve EVERY SINGLE detail from SOURCE NOTES without dropping, skipping, or shortening any name, nickname, number, time, place, event, or feeling.',
+  '- Fix grammar, spelling, punctuation, voice-to-text errors, and sentence flow. Remove filler words ("um", "uh", accidental repeats).',
+  '- Write smooth, connected paragraphs — NEVER use speaker labels ("User:", "Atlas:"), bullet lists, titles, intros, or commentary.',
 ].join('\n')
 
-export function buildJournalPrompt(input: JournalPromptInput): string {
-  const convo = input.history
-    .map((m) => `${m.role === 'user' ? 'User' : 'Atlas'}: ${m.content}`)
-    .join('\n')
+const SHORT_ANSWER_RE = /^(?:yes|yeah|yep|yup|no|nope|not really|sure|okay|ok|exactly|right|true|false|maybe|kind of|sort of)[.!,\s]*$/i
 
+export function extractJournalSourceText(input: Pick<JournalPromptInput, 'history' | 'journalContext'>): string {
+  const facts: string[] = []
+
+  if (input.journalContext?.trim()) {
+    facts.push(input.journalContext.trim())
+  }
+
+  // Feed ONLY the user's own thoughts (never a "User:/Atlas:" script).
+  const history = input.history.filter((m) => m.content.trim().length > 0)
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i]
+    if (msg.role !== 'user') continue
+    const content = msg.content.trim()
+    if (SHORT_ANSWER_RE.test(content) && i > 0 && history[i - 1].role === 'assistant') {
+      const prevQ = history[i - 1].content.trim().slice(0, 140)
+      facts.push(`${content} (in response to: "${prevQ}")`)
+    } else {
+      facts.push(content)
+    }
+  }
+
+  return facts.join('\n\n').trim()
+}
+
+function buildJournalSourceText(input: JournalPromptInput): string {
+  const raw = extractJournalSourceText(input)
+  return `SOURCE NOTES (rewrite ONLY what is below — add nothing, drop nothing):\n"""\n${raw}\n"""`
+}
+
+export function buildJournalChatMessages(input: JournalPromptInput): ChatMessage[] {
   return [
-    JOURNAL_IDENTITY,
-    `Today is ${input.currentDate}.`,
-    `Conversation:\n${convo}`,
-    'Journal entry:',
-  ].join('\n\n')
+    { role: 'system', content: JOURNAL_IDENTITY },
+    {
+      role: 'user',
+      content: `${buildJournalSourceText(input)}\n\nRewrite ONLY the exact facts above into smooth, grammatically correct first-person paragraphs. Keep every single detail and add zero invented content.`,
+    },
+  ]
+}
+
+export function buildJournalPrompt(input: JournalPromptInput): string {
+  return [JOURNAL_IDENTITY, buildJournalSourceText(input), 'Finished journal entry:'].join('\n\n')
 }
 
 export function buildChatMessages(input: PromptInput): ChatMessage[] {
@@ -117,7 +153,7 @@ export function buildChatMessages(input: PromptInput): ChatMessage[] {
 
   if (mode === 'conversation') {
     if (input.context.trim()) {
-      systemParts.push(`Attached Entity Cards:\n\n${input.context}`)
+      systemParts.push(`Journal & memory context:\n\n${input.context}`)
     }
   } else if (mode === 'knowledge') {
     systemParts.push('This question does not use the user\u2019s journal.')
@@ -169,7 +205,7 @@ export function buildPrompt(input: PromptInput): string {
 
   if (mode === 'conversation') {
     if (input.context.trim()) {
-      parts.push(`Attached Entity Cards:\n\n${input.context}`)
+      parts.push(`Journal & memory context:\n\n${input.context}`)
     }
   } else if (mode === 'knowledge') {
     // Knowledge questions never carry journal context.
